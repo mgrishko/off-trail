@@ -1,11 +1,13 @@
+import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 import geopandas as gpd
 from shapely.geometry import box
 
-PROJECT_ROOT = Path("/Users/mgrishko/study/diploma/off-trail-project")
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PBF_PATH = PROJECT_ROOT / "data" / "raw" / "chornohora.osm.pbf"
 OUT_DIR = PROJECT_ROOT / "data" / "raw" / "osm"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -15,7 +17,9 @@ CLIP_BOX = box(293000, 5320010, 334990, 5347000)
 
 LAYERS = {
     "trails": ["w/highway=path,track,footway"],
+    "roads": ["w/highway=unclassified,service,residential,tertiary"],
     "water": ["w/waterway=river,stream"],
+    "lakes": ["wr/natural=water"],
     "cliffs": ["wr/natural=cliff"],
     "protected": [
         "wr/boundary=protected_area,national_park",
@@ -23,19 +27,30 @@ LAYERS = {
     ],
 }
 
-KEEP_COLS = ["name", "highway", "waterway", "natural", "boundary", "leisure", "geometry"]
+KEEP_COLS = ["name", "highway", "waterway", "water", "natural", "boundary", "leisure", "geometry"]
 
 
-def extract_layer(name: str, filters: list[str], tmp_dir: Path) -> None:
+def resolve_osmium() -> str:
+    """Найти бинарник osmium в PATH или рядом с текущим интерпретатором Python."""
+    found = shutil.which("osmium")
+    if found:
+        return found
+    candidate = Path(sys.executable).parent / "osmium"
+    if candidate.is_file():
+        return str(candidate)
+    raise FileNotFoundError("Не найден бинарник osmium ни в PATH, ни рядом с Python.")
+
+
+def extract_layer(name: str, filters: list[str], tmp_dir: Path, osmium_bin: str) -> None:
     tmp_pbf = tmp_dir / f"{name}.osm.pbf"
     tmp_geojson = tmp_dir / f"{name}.geojson"
 
     subprocess.run(
-        ["osmium", "tags-filter", str(PBF_PATH), *filters, "-o", str(tmp_pbf), "-O"],
+        [osmium_bin, "tags-filter", str(PBF_PATH), *filters, "-o", str(tmp_pbf), "-O"],
         check=True,
     )
     subprocess.run(
-        ["osmium", "export", str(tmp_pbf), "-o", str(tmp_geojson), "-O"],
+        [osmium_bin, "export", str(tmp_pbf), "-o", str(tmp_geojson), "-O"],
         check=True,
     )
 
@@ -66,10 +81,11 @@ def main() -> None:
     if not PBF_PATH.exists():
         raise FileNotFoundError(f"Сначала обрежь дамп в {PBF_PATH}")
 
+    osmium_bin = resolve_osmium()
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
         for name, filters in LAYERS.items():
-            extract_layer(name, filters, tmp_dir)
+            extract_layer(name, filters, tmp_dir, osmium_bin)
 
 
 if __name__ == "__main__":

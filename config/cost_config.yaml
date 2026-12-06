@@ -1,0 +1,61 @@
+# Конфигурация модели стоимости и проходимости (согласовано с docs/SPEC_v3.md, раздел 5.1)
+# Значения необходимо зафиксировать (заморозить) строго до запуска Эксперимента №2.
+
+version: "v3"
+
+tobler:
+  base_speed_kmh: 6.0          # Базовая скорость Тоблера: 6 * exp(-3.5 * |S + 0.05|)
+  slope_decay: 3.5             # Коэффициент затухания по уклону
+  optimal_slope: -0.05         # Уклон максимальной скорости (-5%)
+  max_speed_ms: 1.6666667      # 6.0 км/ч в м/с (для согласованной эвристики A* в СИ)
+  eta_min: 1.0                 # Минимальный множитель сопротивления (тропа = 1.0)
+
+barriers:
+  max_passable_slope_deg: 35.0 # Порог несглаженного уклона slope_max_deg -> inf (вне троп/дорог)
+  cliff_impassable: true       # Обрывы OSM (natural=cliff, all_touched=True) -> inf
+  lake_impassable: true        # Стоячие озёра OSM (natural=water, water != 'river') -> inf
+  esa_water_impassable: false  # 467 из 535 пикселей esa_frac_80 >= 0.5 — легко проходимые летом реки (water == 'river'); озёра блокируются через lake_impassable
+  trail_overrides_slope_barrier: true  # Размеченные тропы OSM перекрывают барьер slope_max > 35°
+  road_overrides_slope_barrier: true   # Подъездные дороги OSM перекрывают барьер slope_max > 35°
+
+subalpine:
+  min_elevation_m: 1200.0      # Нижняя граница субальпийского домена ML (h >= 1200 м)
+
+osm:
+  trail_multiplier: 1.0        # Тропы (path/track/footway): eta_min = 1.0
+  road_multiplier: 1.0         # Подъездные дороги (unclassified/service/residential/tertiary)
+  trail_overrides_ml: true
+  road_overrides_ml: true
+  trail_overrides_water_penalty: true  # Мосты/настилы на тропах перекрывают штраф воды
+  road_overrides_water_penalty: true   # Мосты на дорогах перекрывают штраф воды
+  water_crossing_penalty_s: 60.0       # Лёгкий летний брод p_water(v) (с): 60 с при входе в ячейку воды (~2.7x от луга, отсекает движение вдоль русла)
+  protected_is_warning_only: true      # ООПТ (КБЗ/КНПП) — только предупреждение в UI
+  major_river_is_warning_only: true    # Крупные долинные реки — дополнительное предупреждение в UI
+
+# Все 11 классов ESA WorldCover v200 (нормированы к тропе = 1.0; полонина вне тропы ~ 1.5-1.67 по Тоблеру x0.6)
+esa_weights:
+  10: 2.1    # Tree cover (лес, ельник)
+  20: 4.5    # Shrubland (кустарники / редкий стланик в ESA)
+  30: 1.6    # Grassland (полонины / открытый луг вне тропы, ~1/0.6)
+  40: 1.7    # Cropland (сельхозугодья в долинах)
+  50: 1.1    # Built-up (застройка / сёла)
+  60: 2.2    # Bare / sparse vegetation (осыпи / курумы / скальный делювий)
+  70: 3.0    # Snow and ice
+  80: 4.0    # Permanent water bodies (в сетке в основном проходимые летом долинные реки; озёра отсекаются маской lake)
+  90: 3.5    # Herbaceous wetland (заболоченные участки)
+  95: 4.5    # Mangroves (в Черногоре 0%)
+  100: 1.8   # Moss and lichen
+
+ml_zherep:
+  w_zherep: 15.0                    # Множитель плотного стланика (жерепа Pinus mugo) в диапазоне [10, 30]
+  entropic_risk_theta_per_hour: 0.0 # Параметр энтропийного риска theta (ч^-1) для модели Бернулли по P_zherep
+  sensitivity_multipliers: [0.5, 1.0, 2.0, 5.0]  # Сетка анализа чувствительности для Эксперимента №3
+
+smoothing:
+  douglas_peucker_epsilon_m: 15.0  # Упрощение пути перед supercover-проверкой (Amanatides-Woo)
+  max_cost_increase_pct: 2.0       # Макс. допустимый рост стоимости при сглаживании (%)
+
+warnings:
+  low_clear_obs_threshold: 3       # Порог числа чистых наблюдений S2 (clear_obs)
+  high_uncertainty_threshold: 0.15 # Порог эпистемической неопределённости unc_ens
+  steep_slope_warning_deg: 25.0    # Порог предупреждения по крутизне склона в UI
