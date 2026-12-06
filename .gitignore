@@ -74,6 +74,7 @@ GIS, Rasters & Large Project Artifacts
 
 Heavy raw and intermediate datasets
 
+data/qgis/
 data/raw/
 data/processed/
 
