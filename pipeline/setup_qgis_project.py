@@ -1,11 +1,17 @@
-"""Создание и настройка проекта QGIS (EPSG:32635) и шаблона train_polygons_pilot.gpkg для разметки."""
+"""Создание проекта QGIS v3 (chornohora_labeling.qgz) без перезаписи v1/v2.
+
+Исправление v3:
+- Selection Color проекта сделан почти прозрачным (alpha=20 из 255, ~8%),
+  а стиль test_cells_blind_150 построен на чистом контуре (QgsSimpleLineSymbolLayer без заливки).
+  При выделении строки в таблице атрибутов и Zoom (Cmd+J) спутниковый снимок внутри
+  ячейки остаётся на 100% прозрачным и чётким.
+"""
 
 import os
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from qgis.PyQt.QtCore import QMetaType
 from qgis.PyQt.QtGui import QColor, QFont
 from qgis.core import (
     Qgis,
@@ -16,8 +22,6 @@ from qgis.core import (
     QgsDataSourceUri,
     QgsDefaultValue,
     QgsEditorWidgetSetup,
-    QgsField,
-    QgsFields,
     QgsFillSymbol,
     QgsLineSymbol,
     QgsMarkerSymbol,
@@ -28,10 +32,12 @@ from qgis.core import (
     QgsRectangle,
     QgsReferencedRectangle,
     QgsRendererCategory,
+    QgsRuleBasedRenderer,
+    QgsSimpleLineSymbolLayer,
     QgsSingleBandPseudoColorRenderer,
     QgsTextBufferSettings,
     QgsTextFormat,
-    QgsVectorFileWriter,
+    QgsUnitTypes,
     QgsVectorLayer,
     QgsVectorLayerSimpleLabeling,
 )
@@ -94,52 +100,6 @@ def _set_range_spinbox(layer: QgsVectorLayer, field_name: str, minimum: int, max
     layer.setEditorWidgetSetup(idx, QgsEditorWidgetSetup("Range", cfg))
 
 
-def ensure_train_pilot_gpkg(path: Path, crs: QgsCoordinateReferenceSystem, project: QgsProject) -> None:
-    """Создать пустой GPKG-шаблон для ручной разметки, только если файл ещё не существует."""
-    if path.exists():
-        print(f"[SKIP] {path.name} уже существует — сохраняем существующую разметку")
-        return
-
-    fields = QgsFields()
-    fields.append(QgsField("class_id", QMetaType.Type.Int))
-    fields.append(QgsField("subtype", QMetaType.Type.QString, "String", 32))
-    fields.append(QgsField("imagery_source", QMetaType.Type.QString, "String", 32))
-    fields.append(QgsField("notes", QMetaType.Type.QString, "String", 128))
-
-    options = QgsVectorFileWriter.SaveVectorOptions()
-    options.driverName = "GPKG"
-    options.layerName = "train_polygons_pilot"
-    options.fileEncoding = "UTF-8"
-
-    writer = QgsVectorFileWriter.create(
-        str(path),
-        fields,
-        Qgis.WkbType.Polygon,
-        crs,
-        project.transformContext(),
-        options,
-    )
-    if writer.hasError() != QgsVectorFileWriter.WriterError.NoError:
-        err = writer.errorMessage()
-        del writer
-        raise RuntimeError(f"Ошибка создания {path}: {err}")
-    del writer
-    print(f"[OK] Создан шаблон разметки: {path}")
-
-
-def style_test_subgrid(layer: QgsVectorLayer) -> None:
-    sym = QgsMarkerSymbol.createSimple(
-        {
-            "color": "#00e5ff",
-            "outline_color": "#000000",
-            "outline_width": "0.2",
-            "size": "1.8",
-            "size_unit": "MM",
-        }
-    )
-    layer.renderer().setSymbol(sym)
-
-
 def _apply_simple_labels(
     layer: QgsVectorLayer,
     field_name: str,
@@ -154,7 +114,6 @@ def _apply_simple_labels(
     is_expression: bool = False,
     placement: Qgis.LabelPlacement | None = None,
 ) -> None:
-    """Настроить читаемые подписи со стандартным системным шрифтом и тёмной обводкой."""
     pal = QgsPalLayerSettings()
     pal.fieldName = field_name
     pal.isExpression = is_expression
@@ -184,18 +143,60 @@ def _apply_simple_labels(
     layer.setLabelsEnabled(True)
 
 
-def style_test_cells(layer: QgsVectorLayer) -> None:
-    sym = QgsFillSymbol.createSimple(
+def _outline_only_fill_symbol(color_hex: str, width_mm: float) -> QgsFillSymbol:
+    """Полигональный символ строго из контура (Outline: Simple Line) без заливки внутри."""
+    sym = QgsFillSymbol()
+    line_layer = QgsSimpleLineSymbolLayer(QColor(color_hex), width_mm)
+    line_layer.setWidthUnit(QgsUnitTypes.RenderUnit.RenderMillimeters)
+    sym.changeSymbolLayer(0, line_layer)
+    return sym
+
+
+def style_test_subgrid(layer: QgsVectorLayer) -> None:
+    sym = QgsMarkerSymbol.createSimple(
         {
-            "color": "0,0,0,0",
-            "style": "no",
-            "outline_color": "#ffea00",
-            "outline_width": "0.7",
-            "outline_width_unit": "MM",
+            "color": "#00e5ff",
+            "outline_color": "#000000",
+            "outline_width": "0.25",
+            "size": "1.9",
+            "size_unit": "MM",
         }
     )
     layer.renderer().setSymbol(sym)
-    _apply_simple_labels(layer, "pt_id", color="#ffea00", size_pt=9.0, bold=True, buffer_mm=0.8)
+
+
+def style_test_cells(layer: QgsVectorLayer) -> None:
+    """Чистые прозрачные рамки без заливки + динамические подписи снаружи центра."""
+    root_rule = QgsRuleBasedRenderer.Rule(None)
+
+    rules = [
+        ("Не размечено (-1)", '"zherep_hits_0_to_9" < 0', "#ffea00", 0.9),
+        ("Жереп (>= 5/9)", '"zherep_hits_0_to_9" >= 5', "#ff5722", 0.8),
+        ("Фон / не жереп (0..4/9)", '"zherep_hits_0_to_9" >= 0 AND "zherep_hits_0_to_9" < 5', "#29b6f6", 0.8),
+    ]
+    for label, expr, color_hex, width_mm in rules:
+        sym = _outline_only_fill_symbol(color_hex, width_mm)
+        rule = QgsRuleBasedRenderer.Rule(sym, 0, 0, expr, label)
+        root_rule.appendChild(rule)
+
+    layer.setRenderer(QgsRuleBasedRenderer(root_rule))
+
+    label_expr = (
+        "if(\"zherep_hits_0_to_9\" >= 0, "
+        "to_string(\"pt_id\") || ' [' || to_string(\"zherep_hits_0_to_9\") || '/9]', "
+        "'#' || to_string(\"pt_id\"))"
+    )
+    # Смещаем подпись чуть выше центра, чтобы не перекрывать центральную голубую точку
+    _apply_simple_labels(
+        layer,
+        label_expr,
+        color="#ffea00",
+        size_pt=9.0,
+        bold=True,
+        buffer_mm=0.9,
+        y_offset_mm=4.5,
+        is_expression=True,
+    )
 
     _hide_field(layer, "fid")
     _set_range_spinbox(layer, "zherep_hits_0_to_9", -1, 9, step=1)
@@ -313,47 +314,14 @@ def style_train_pilot(layer: QgsVectorLayer) -> None:
 
 def style_spatial_blocks(layer: QgsVectorLayer) -> None:
     categories = [
-        QgsRendererCategory(
-            "train",
-            QgsFillSymbol.createSimple(
-                {
-                    "color": "0,0,0,0",
-                    "style": "no",
-                    "outline_color": "#00e676",
-                    "outline_width": "0.8",
-                    "outline_width_unit": "MM",
-                }
-            ),
-            "Train — рисовать здесь",
-        ),
-        QgsRendererCategory(
-            "test",
-            QgsFillSymbol.createSimple(
-                {
-                    "color": "0,0,0,0",
-                    "style": "no",
-                    "outline_color": "#ff1744",
-                    "outline_width": "0.8",
-                    "outline_width_unit": "MM",
-                }
-            ),
-            "Test — НЕ рисовать!",
-        ),
+        QgsRendererCategory("train", _outline_only_fill_symbol("#00e676", 0.8), "Train — полигоны здесь"),
+        QgsRendererCategory("test", _outline_only_fill_symbol("#ff1744", 0.8), "Test — слепые ячейки здесь"),
     ]
     layer.setRenderer(QgsCategorizedSymbolRenderer("split", categories))
 
 
 def style_grid_30m(layer: QgsVectorLayer) -> None:
-    sym = QgsFillSymbol.createSimple(
-        {
-            "color": "0,0,0,0",
-            "style": "no",
-            "outline_color": "#ffffff",
-            "outline_width": "0.15",
-            "outline_width_unit": "MM",
-        }
-    )
-    layer.renderer().setSymbol(sym)
+    layer.renderer().setSymbol(_outline_only_fill_symbol("#ffffff", 0.15))
     layer.setOpacity(0.45)
 
 
@@ -413,7 +381,6 @@ def style_landmarks_lakes(layer: QgsVectorLayer) -> None:
 
 
 def style_elevation_contours(layer: QgsVectorLayer) -> None:
-    """Горизонтали каждые 100 м: выделяем 1500 м (граница леса), 1700 м и 2000 м."""
     emphasis = {1500, 1700, 2000}
     categories = []
     for elev in range(1200, 2100, 100):
@@ -440,7 +407,6 @@ def style_elevation_contours(layer: QgsVectorLayer) -> None:
 
 
 def style_elevation_dem(layer: QgsRasterLayer) -> None:
-    """Полупрозрачная гипсометрическая раскраска FABDEM по высоте (1200..2050 м)."""
     ramp = QgsColorRampShader()
     ramp.setColorRampType(QgsColorRampShader.Type.Linear)
     ramp.setColorRampItemList(
@@ -470,7 +436,8 @@ def build_project() -> None:
     if hasattr(Qgis, "FilePathType") and hasattr(project, "setFilePathStorage"):
         project.setFilePathStorage(Qgis.FilePathType.Relative)
 
-    ensure_train_pilot_gpkg(PILOT_GPKG, crs, project)
+    # Почти полностью прозрачный цвет выделения: при выборе строки в таблице спутник виден на 100%!
+    project.setSelectionColor(QColor(0, 255, 255, 20))
 
     extent_rect = QgsReferencedRectangle(QgsRectangle(*CHORNOHORA_EXTENT), crs)
     view_settings = project.viewSettings()
@@ -479,9 +446,9 @@ def build_project() -> None:
     view_settings.setRestoreProjectExtentOnProjectLoad(True)
 
     layer_specs = [
-        ("train_polygons_pilot", str(PILOT_GPKG), "ogr", True, style_train_pilot),
-        ("test_subgrid_3x3", str(QGIS_DIR / "test_subgrid_3x3.gpkg"), "ogr", False, style_test_subgrid),
-        ("test_cells_blind_150", str(QGIS_DIR / "test_cells_blind_150.gpkg"), "ogr", False, style_test_cells),
+        ("test_subgrid_3x3", str(QGIS_DIR / "test_subgrid_3x3.gpkg"), "ogr", True, style_test_subgrid),
+        ("test_cells_blind_150", str(QGIS_DIR / "test_cells_blind_150.gpkg"), "ogr", True, style_test_cells),
+        ("train_polygons_pilot", str(PILOT_GPKG), "ogr", False, style_train_pilot),
         ("landmarks_peaks", str(QGIS_DIR / "landmarks_peaks.gpkg"), "ogr", True, style_landmarks_peaks),
         ("landmarks_lakes", str(QGIS_DIR / "landmarks_lakes.gpkg"), "ogr", True, style_landmarks_lakes),
         ("spatial_blocks_2km", str(QGIS_DIR / "spatial_blocks_2km.gpkg"), "ogr", True, style_spatial_blocks),
@@ -514,11 +481,11 @@ def build_project() -> None:
         node = root.addLayer(layer)
         node.setItemVisibilityChecked(checked)
         ro_flag = layer.readOnly() if provider == "ogr" else True
-        print(f"[LAYER] {name:<22s} | checked={str(checked):<5s} | ro={str(ro_flag):<5s} | crs={layer.crs().authid()}")
+        print(f"[LAYER] {name:<23s} | checked={str(checked):<5s} | ro={str(ro_flag):<5s} | crs={layer.crs().authid()}")
 
     if not project.write(str(PROJECT_QGZ)):
         raise RuntimeError(f"Не удалось сохранить проект QGIS в {PROJECT_QGZ}: {project.error()}")
-    print(f"[OK] Проект QGIS сохранён: {PROJECT_QGZ}")
+    print(f"[OK] Проект QGIS v3 сохранён: {PROJECT_QGZ} | selectionColor alpha={project.selectionColor().alpha()}")
 
 
 def main() -> None:
