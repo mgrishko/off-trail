@@ -45,6 +45,7 @@ from qgis.core import (
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 QGIS_DIR = PROJECT_ROOT / "data" / "qgis"
 OSM_DIR = PROJECT_ROOT / "data" / "raw" / "osm"
+GPX_CURATED_DIR = PROJECT_ROOT / "data" / "raw" / "gpx" / "curated"
 PROC_DIR = PROJECT_ROOT / "data" / "processed"
 
 TARGET_CRS = "EPSG:32635"
@@ -337,6 +338,89 @@ def style_osm_trails(layer: QgsVectorLayer) -> None:
     layer.renderer().setSymbol(sym)
 
 
+def style_personal_gpx(layer: QgsVectorLayer) -> None:
+    """Личные 24 GPX-трека (read-only полевой ориентир; лето — розовый, зима — голубой пунктир)."""
+    categories = [
+        QgsRendererCategory(
+            "summer",
+            QgsLineSymbol.createSimple(
+                {
+                    "color": "#ff4081",
+                    "line_width": "0.75",
+                    "line_width_unit": "MM",
+                }
+            ),
+            "Летние походы (22 трека)",
+        ),
+        QgsRendererCategory(
+            "winter",
+            QgsLineSymbol.createSimple(
+                {
+                    "color": "#40c4ff",
+                    "line_style": "dash",
+                    "line_width": "0.55",
+                    "line_width_unit": "MM",
+                }
+            ),
+            "Зимние походы (2 трека, вне летнего домена)",
+        ),
+    ]
+    layer.setRenderer(QgsCategorizedSymbolRenderer("season", categories))
+    layer.setOpacity(0.9)
+
+
+def style_offtrail_gpx(layer: QgsVectorLayer) -> None:
+    """Отобранные летние субальпийские off-trail сегменты >=300 м (>=2019, SPEC_v3 §7.2)."""
+    categories = [
+        QgsRendererCategory(
+            "personal",
+            QgsLineSymbol.createSimple(
+                {
+                    "color": "#76ff03",
+                    "line_width": "1.1",
+                    "line_width_unit": "MM",
+                }
+            ),
+            "Личные off-trail (>=300 м)",
+        ),
+        QgsRendererCategory(
+            "osm_public",
+            QgsLineSymbol.createSimple(
+                {
+                    "color": "#18ffff",
+                    "line_width": "1.0",
+                    "line_width_unit": "MM",
+                }
+            ),
+            "OSM public off-trail (>=2019, >=300 м)",
+        ),
+    ]
+    layer.setRenderer(QgsCategorizedSymbolRenderer("source", categories))
+    _apply_simple_labels(
+        layer,
+        "\"seg_id\" || ' (' || to_int(\"length_m\") || ' м)'",
+        color="#76ff03",
+        size_pt=8.5,
+        bold=True,
+        buffer_mm=0.8,
+        is_expression=True,
+        placement=Qgis.LabelPlacement.Curved,
+    )
+
+
+def style_osm_public_gpx(layer: QgsVectorLayer) -> None:
+    """Открытые летние пешеходные GPX-треки OSM (>=2019, read-only справочный слой)."""
+    sym = QgsLineSymbol.createSimple(
+        {
+            "color": "#ff9100",
+            "line_width": "0.45",
+            "line_width_unit": "MM",
+        }
+    )
+    layer.renderer().setSymbol(sym)
+    layer.setOpacity(0.65)
+
+
 def style_landmarks_peaks(layer: QgsVectorLayer) -> None:
     sym = QgsMarkerSymbol.createSimple(
         {
@@ -455,10 +539,24 @@ def build_project() -> None:
         ("elevation_contours_100m", str(QGIS_DIR / "elevation_contours_100m.gpkg"), "ogr", True, style_elevation_contours),
         ("grid_30m_train", str(QGIS_DIR / "grid_30m_train.gpkg"), "ogr", False, style_grid_30m),
         ("osm_trails", str(OSM_DIR / "trails.gpkg"), "ogr", False, style_osm_trails),
+    ]
+
+    # Опциональные read-only слои GPX (лежат в data/raw/, в .gitignore)
+    personal_gpx_path = GPX_CURATED_DIR / "personal_24_tracks.gpkg"
+    if personal_gpx_path.exists():
+        layer_specs.append(("my_gpx_tracks_24", str(personal_gpx_path), "ogr", False, style_personal_gpx))
+    offtrail_gpx_path = GPX_CURATED_DIR / "offtrail_segments_v1.gpkg"
+    if offtrail_gpx_path.exists():
+        layer_specs.append(("offtrail_gpx_v1", str(offtrail_gpx_path), "ogr", False, style_offtrail_gpx))
+    osm_gpx_path = GPX_CURATED_DIR / "osm_public_2019plus_tracks.gpkg"
+    if osm_gpx_path.exists():
+        layer_specs.append(("osm_gpx_2019plus", str(osm_gpx_path), "ogr", False, style_osm_public_gpx))
+
+    layer_specs.extend([
         ("elevation_dem", str(PROC_DIR / "chornohora_fabdem_30m.tif"), "gdal", False, style_elevation_dem),
         ("Google Satellite", GOOGLE_XYZ_URI, "wms", True, None),
         ("Esri World Imagery", ESRI_XYZ_URI, "wms", True, None),
-    ]
+    ])
 
     root = project.layerTreeRoot()
     for name, uri, provider, checked, styler in layer_specs:
