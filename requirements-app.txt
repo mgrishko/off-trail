@@ -1,0 +1,8 @@
+numpy>=1.26,<2.6
+scipy>=1.11
+pyyaml>=6.0
+numba>=0.60
+pyproj>=3.6
+fastapi>=0.110
+uvicorn[standard]>=0.29
+gpxpy>=1.6

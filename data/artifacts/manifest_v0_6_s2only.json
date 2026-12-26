@@ -1,0 +1,84 @@
+{
+  "version": "v0.6-s2only-preview",
+  "test_evaluated": false,
+  "n_test_cells": null,
+  "feature_set": "s2_only",
+  "n_features": 21,
+  "features": [
+    "B2_mean",
+    "B3_mean",
+    "B4_mean",
+    "B8_mean",
+    "NDVI_sum_mean",
+    "B5_mean",
+    "B6_mean",
+    "B7_mean",
+    "B8A_mean",
+    "B11_mean",
+    "B12_mean",
+    "NDMI_sum_mean",
+    "B2_std",
+    "B3_std",
+    "B4_std",
+    "B8_std",
+    "NDVI_sum_std",
+    "NDVI_aut_mean",
+    "NDMI_aut_mean",
+    "dNDVI",
+    "dNDMI"
+  ],
+  "clear_obs_in_ml": false,
+  "grid": {
+    "crs": "EPSG:32635",
+    "width": 1133,
+    "height": 833,
+    "crsTransform": [
+      30.0,
+      0.0,
+      300000.0,
+      0.0,
+      -30.0,
+      5346000.0
+    ]
+  },
+  "sentinel2": {
+    "collection": "COPERNICUS/S2_SR_HARMONIZED + Cloud Score+",
+    "seasons": [
+      2024,
+      2025,
+      2026
+    ],
+    "ndmi_formula": "(B8 - B11) / (B8 + B11)"
+  },
+  "model": {
+    "type": "CatBoostClassifier (posterior_sampling=True, virtual_ensembles_count=10)",
+    "hyperparams": {
+      "depth": 6,
+      "l2_leaf_reg": 10.0
+    },
+    "final_iterations": 208,
+    "calibration": "OOF Platt Scaling (sigmoid) + Saerens et al. (2002) prior shift",
+    "platt_a": 1.192704,
+    "platt_b": -1.741959,
+    "pi_train": 0.3136,
+    "pi_real_used": 0.3136
+  },
+  "train_summary": {
+    "n_polygons_used": 38,
+    "n_blocks": 22,
+    "n_pixels": 625,
+    "dropped_fids": [
+      17,
+      26
+    ]
+  },
+  "source_sha256": {
+    "chornohora_s2_30m.tif": "3b53345708871b2cf230e8c215f0b684133435c3875352be4da313f0f6cb67ff",
+    "chornohora_fabdem_30m.tif": "3a443c04c7e25486686f221e8c7db2b5976002db3647027a947b04988c0ec591",
+    "chornohora_esa_frac_30m.tif": "700ce0c4439151da9ddbd51bd05fc7e12cafea04f70860b4fa005fd65cfe0488",
+    "osm_masks.npz": "83d57b2b068d2bd102d4d3533068518f84a82dd2bbf3ac6a6eb3516bc8439edd",
+    "train_polygons_pilot.gpkg": "0e2430868e001522352a7db680e6354fd1c091d61d8fb659103e76d5417d8937"
+  },
+  "artifact_npz": "data/artifacts/layers_v0_6_s2only.npz",
+  "artifact_npz_mb": 9.8
+}

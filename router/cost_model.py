@@ -36,7 +36,7 @@ def compute_resistance(
     mode: str = "esa",
 ) -> tuple[np.ndarray, np.ndarray]:
     """Вычислить матрицу сопротивления eta(v) и булеву маску жёстких барьеров."""
-    if mode not in ("esa", "ml"):
+    if mode not in ("tobler", "esa", "ml"):
         raise ValueError(f"Unsupported routing mode: {mode!r}")
 
     dem = layers["dem"].astype(np.float64)
@@ -69,7 +69,9 @@ def compute_resistance(
     w_esa += rem * default_w
     w_esa = np.maximum(w_esa, eta_min)
 
-    if mode == "ml":
+    if mode == "tobler":
+        eta = np.full(dem.shape, eta_min, dtype=np.float64)
+    elif mode == "ml":
         w_zherep = float(cfg["ml_zherep"]["w_zherep"])
         eta_ml = (1.0 - p_zherep) * w_esa + p_zherep * w_zherep
         eta = np.where(subalpine, eta_ml, w_esa)
@@ -77,10 +79,11 @@ def compute_resistance(
         eta = w_esa
 
     osm_cfg = cfg["osm"]
-    if osm_cfg.get("trail_overrides_ml", True):
-        eta = np.where(trail, float(osm_cfg.get("trail_multiplier", 1.0)), eta)
-    if osm_cfg.get("road_overrides_ml", True):
-        eta = np.where(road, float(osm_cfg.get("road_multiplier", 1.0)), eta)
+    if mode != "tobler":
+        if osm_cfg.get("trail_overrides_ml", True):
+            eta = np.where(trail, float(osm_cfg.get("trail_multiplier", 1.0)), eta)
+        if osm_cfg.get("road_overrides_ml", True):
+            eta = np.where(road, float(osm_cfg.get("road_multiplier", 1.0)), eta)
     eta = np.maximum(eta, eta_min)
 
     barriers = cfg["barriers"]
@@ -106,13 +109,25 @@ def build_graph(
     layers: dict[str, np.ndarray],
     cfg: dict,
     mode: str = "esa",
+    theta_per_hour: float | None = None,
 ) -> dict[str, np.ndarray | float]:
-    """Построить 8 направленных массивов стоимости ребра (8, H, W) в секундах (float32)."""
+    """Построить 8 направленных массивов стоимости ребра (8, H, W) в секундах (float32).
+
+    При mode='ml' и theta_per_hour > 0 использует энтропийный риск (logaddexp по модели Бернулли P_zherep).
+    """
+    if theta_per_hour is None:
+        theta_per_hour = float(cfg.get("ml_zherep", {}).get("entropic_risk_theta_per_hour", 0.0))
+    else:
+        theta_per_hour = float(theta_per_hour)
+    if theta_per_hour < 0.0:
+        raise ValueError(f"theta_per_hour must be >= 0, got {theta_per_hour}")
+
     eta, impassable = compute_resistance(layers, cfg, mode=mode)
     dem = layers["dem"].astype(np.float64)
     trail = layers["trail"].astype(np.bool_)
     road = layers["road"].astype(np.bool_)
     water = layers["water"].astype(np.bool_)
+    subalpine = layers["subalpine"].astype(np.bool_)
 
     affine = layers["affine"]
     cell_size_m = float(abs(affine[0]))
@@ -132,6 +147,33 @@ def build_graph(
         water_override |= road
     water_entry_penalty = np.where(water & (~water_override), water_penalty_s, 0.0)
 
+    use_entropic = (mode == "ml") and (theta_per_hour > 0.0)
+    if use_entropic:
+        theta_s = theta_per_hour / 3600.0
+        w_zherep = float(cfg["ml_zherep"]["w_zherep"])
+        esa_frac = layers["esa_frac"].astype(np.float64)
+        esa_classes = [int(c) for c in layers["esa_classes"]]
+        esa_weights_cfg = {int(k): float(v) for k, v in cfg["esa_weights"].items()}
+        default_w = float(esa_weights_cfg.get(30, 1.6))
+        w_esa = np.zeros(dem.shape, dtype=np.float64)
+        frac_sum = np.zeros(dem.shape, dtype=np.float64)
+        for idx, code in enumerate(esa_classes):
+            f = esa_frac[idx]
+            w_esa += f * esa_weights_cfg.get(code, default_w)
+            frac_sum += f
+        w_esa += np.clip(1.0 - frac_sum, 0.0, 1.0) * default_w
+        w_esa = np.maximum(w_esa, eta_min)
+
+        ml_override = np.zeros(dem.shape, dtype=np.bool_)
+        if osm_cfg.get("trail_overrides_ml", True):
+            ml_override |= trail
+        if osm_cfg.get("road_overrides_ml", True):
+            ml_override |= road
+        apply_ml = subalpine & (~ml_override)
+        p_clip = np.clip(layers["p_zherep"].astype(np.float64), 1e-9, 1.0 - 1e-9)
+        log_p = np.log(p_clip)
+        log_1mp = np.log1p(-p_clip)
+
     h, w = dem.shape
     edge_cost = np.full((8, h, w), np.inf, dtype=np.float32)
 
@@ -150,8 +192,29 @@ def build_graph(
         dh = dem[r0_dst:r1_dst, c0_dst:c1_dst] - dem[r0_src:r1_src, c0_src:c1_src]
         slope = dh / step_len
         v_ms = base_speed_ms * np.exp(-slope_decay * np.abs(slope - optimal_slope))
-        eta_uv = 0.5 * (eta[r0_src:r1_src, c0_src:c1_src] + eta[r0_dst:r1_dst, c0_dst:c1_dst])
-        cost = eta_uv * step_len / v_ms + water_entry_penalty[r0_dst:r1_dst, c0_dst:c1_dst]
+
+        if use_entropic:
+            t_half = 0.5 * step_len / v_ms
+            u_risk = (
+                np.logaddexp(
+                    log_1mp[r0_src:r1_src, c0_src:c1_src] + theta_s * t_half * w_esa[r0_src:r1_src, c0_src:c1_src],
+                    log_p[r0_src:r1_src, c0_src:c1_src] + theta_s * t_half * w_zherep,
+                )
+                / theta_s
+            )
+            v_risk = (
+                np.logaddexp(
+                    log_1mp[r0_dst:r1_dst, c0_dst:c1_dst] + theta_s * t_half * w_esa[r0_dst:r1_dst, c0_dst:c1_dst],
+                    log_p[r0_dst:r1_dst, c0_dst:c1_dst] + theta_s * t_half * w_zherep,
+                )
+                / theta_s
+            )
+            u_cost = np.where(apply_ml[r0_src:r1_src, c0_src:c1_src], u_risk, eta[r0_src:r1_src, c0_src:c1_src] * t_half)
+            v_cost = np.where(apply_ml[r0_dst:r1_dst, c0_dst:c1_dst], v_risk, eta[r0_dst:r1_dst, c0_dst:c1_dst] * t_half)
+            cost = u_cost + v_cost + water_entry_penalty[r0_dst:r1_dst, c0_dst:c1_dst]
+        else:
+            eta_uv = 0.5 * (eta[r0_src:r1_src, c0_src:c1_src] + eta[r0_dst:r1_dst, c0_dst:c1_dst])
+            cost = eta_uv * step_len / v_ms + water_entry_penalty[r0_dst:r1_dst, c0_dst:c1_dst]
 
         invalid = impassable[r0_src:r1_src, c0_src:c1_src] | impassable[r0_dst:r1_dst, c0_dst:c1_dst]
         # Запрет диагонального срезания углов мимо непроходимой ортогональной ячейки
@@ -168,6 +231,7 @@ def build_graph(
         "water_entry_penalty": water_entry_penalty.astype(np.float32),
         "cell_size_m": cell_size_m,
         "eta_min": eta_min,
+        "theta_per_hour": theta_per_hour,
         # Небольшой запас (+1e-6) компенсирует округление float32 при хранении рёбер
         "max_speed_ms": base_speed_ms * (1.0 + 1e-6),
     }

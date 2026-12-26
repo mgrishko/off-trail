@@ -1,0 +1,18 @@
+services:
+  offtrail-router:
+    build: .
+    container_name: chornohora-offtrail-router
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data/artifacts:/app/data/artifacts:ro
+      - ./config/cost_config.yaml:/app/config/cost_config.yaml:ro
+      - numba_cache:/app/.numba_cache
+    environment:
+      - NUMBA_CACHE_DIR=/app/.numba_cache
+      - ARTIFACTS_DIR=/app/data/artifacts
+      - COST_CONFIG_PATH=/app/config/cost_config.yaml
+    restart: unless-stopped
+
+volumes:
+  numba_cache:

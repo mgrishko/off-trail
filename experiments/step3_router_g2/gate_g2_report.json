@@ -1,0 +1,206 @@
+{
+  "status": "gate_g2_passed",
+  "layers_artifact": "data/artifacts/layers_v0_6_s2only.npz",
+  "graph_build_ml_ms": 126.7,
+  "main_component": {
+    "id": 1,
+    "nodes": 899915,
+    "n_components_total": 462
+  },
+  "verify_1000_pairs": {
+    "pairs_tested": 1000,
+    "max_rel_err": 0.0,
+    "supercover_checked": 100,
+    "median_astar_ms": 36.3,
+    "elapsed_sec": 55.7
+  },
+  "modes_check_20_pairs": {
+    "tobler": {
+      "pairs": 20,
+      "max_rel_err": 0.0,
+      "mean_cost_s": 17601.3
+    },
+    "esa": {
+      "pairs": 20,
+      "max_rel_err": 0.0,
+      "mean_cost_s": 24423.7
+    },
+    "ml_theta0": {
+      "pairs": 20,
+      "max_rel_err": 0.0,
+      "mean_cost_s": 25168.8
+    },
+    "ml_theta2": {
+      "pairs": 20,
+      "max_rel_err": 0.0,
+      "mean_cost_s": 25185.6
+    }
+  },
+  "entropic_monotonicity_ok": true,
+  "component_disjoint_check_ok": true,
+  "latency_benchmark": [
+    {
+      "range_km": "1–3 км",
+      "n_pairs": 25,
+      "p50_ms": 2.6,
+      "p95_ms": 4.1,
+      "p99_ms": 6.0,
+      "med_nodes": 9308
+    },
+    {
+      "range_km": "3–7 км",
+      "n_pairs": 25,
+      "p50_ms": 7.8,
+      "p95_ms": 16.8,
+      "p99_ms": 29.8,
+      "med_nodes": 49769
+    },
+    {
+      "range_km": "7–15 км",
+      "n_pairs": 25,
+      "p50_ms": 18.0,
+      "p95_ms": 38.4,
+      "p99_ms": 41.7,
+      "med_nodes": 122698
+    },
+    {
+      "range_km": "15–25 км",
+      "n_pairs": 25,
+      "p50_ms": 53.4,
+      "p95_ms": 87.6,
+      "p99_ms": 88.1,
+      "med_nodes": 367627
+    },
+    {
+      "range_km": "25–35 км",
+      "n_pairs": 25,
+      "p50_ms": 88.2,
+      "p95_ms": 114.7,
+      "p99_ms": 122.5,
+      "med_nodes": 607488
+    }
+  ],
+  "signature_routes_esa_vs_ml": [
+    {
+      "id": "hoverla_petros",
+      "label": "Говерла → Петрос",
+      "esa": {
+        "dist_km": 7.6,
+        "time_min": 159.6,
+        "time_str": "2ч 40м",
+        "trail_pct": 98.6,
+        "mean_p_zherep": 0.0,
+        "zherep_p50_m": 0.0,
+        "astar_ms": 7.7,
+        "nodes_raw_smooth": "220->109"
+      },
+      "ml": {
+        "dist_km": 7.62,
+        "time_min": 159.9,
+        "time_str": "2ч 40м",
+        "trail_pct": 98.6,
+        "mean_p_zherep": 0.0,
+        "zherep_p50_m": 0.0,
+        "astar_ms": 7.1,
+        "nodes_raw_smooth": "220->122"
+      }
+    },
+    {
+      "id": "hoverla_shpytsi",
+      "label": "Говерла → Шпиці",
+      "esa": {
+        "dist_km": 8.39,
+        "time_min": 144.4,
+        "time_str": "2ч 24м",
+        "trail_pct": 95.0,
+        "mean_p_zherep": 0.0001,
+        "zherep_p50_m": 0.0,
+        "astar_ms": 6.1,
+        "nodes_raw_smooth": "239->69"
+      },
+      "ml": {
+        "dist_km": 8.41,
+        "time_min": 144.5,
+        "time_str": "2ч 24м",
+        "trail_pct": 95.0,
+        "mean_p_zherep": 0.0001,
+        "zherep_p50_m": 0.0,
+        "astar_ms": 5.8,
+        "nodes_raw_smooth": "239->76"
+      }
+    },
+    {
+      "id": "hoverla_pip_ivan",
+      "label": "Говерла → Піп Іван",
+      "esa": {
+        "dist_km": 17.72,
+        "time_min": 281.3,
+        "time_str": "4ч 41м",
+        "trail_pct": 96.2,
+        "mean_p_zherep": 0.0,
+        "zherep_p50_m": 0.0,
+        "astar_ms": 17.2,
+        "nodes_raw_smooth": "500->148"
+      },
+      "ml": {
+        "dist_km": 17.72,
+        "time_min": 281.5,
+        "time_str": "4ч 42м",
+        "trail_pct": 96.2,
+        "mean_p_zherep": 0.0,
+        "zherep_p50_m": 0.0,
+        "astar_ms": 16.7,
+        "nodes_raw_smooth": "500->148"
+      }
+    },
+    {
+      "id": "breskul_turkul",
+      "label": "Брескул → Туркул",
+      "esa": {
+        "dist_km": 3.89,
+        "time_min": 67.4,
+        "time_str": "1ч 07м",
+        "trail_pct": 74.8,
+        "mean_p_zherep": 0.0506,
+        "zherep_p50_m": 297.0,
+        "astar_ms": 3.2,
+        "nodes_raw_smooth": "112->23"
+      },
+      "ml": {
+        "dist_km": 3.88,
+        "time_min": 83.9,
+        "time_str": "1ч 24м",
+        "trail_pct": 75.7,
+        "mean_p_zherep": 0.0253,
+        "zherep_p50_m": 85.0,
+        "astar_ms": 2.8,
+        "nodes_raw_smooth": "112->23"
+      }
+    },
+    {
+      "id": "shpytsi_hutyn",
+      "label": "Шпиці → Гутин Томнатик",
+      "esa": {
+        "dist_km": 4.19,
+        "time_min": 95.8,
+        "time_str": "1ч 36м",
+        "trail_pct": 54.5,
+        "mean_p_zherep": 0.0661,
+        "zherep_p50_m": 272.0,
+        "astar_ms": 4.0,
+        "nodes_raw_smooth": "122->40"
+      },
+      "ml": {
+        "dist_km": 4.55,
+        "time_min": 106.9,
+        "time_str": "1ч 47м",
+        "trail_pct": 42.9,
+        "mean_p_zherep": 0.0034,
+        "zherep_p50_m": 0.0,
+        "astar_ms": 4.4,
+        "nodes_raw_smooth": "134->33"
+      }
+    }
+  ],
+  "total_elapsed_sec": 92.2
+}
