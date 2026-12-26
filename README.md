@@ -1,55 +1,183 @@
-Чистый пошаговый порядок запуска проекта `/Users/mgrishko/study/diploma/off-trail-project` с нуля до готового сервиса (уже с учётом всех исправлений сетки `1133 × 833`, OSM и слепого теста):
+# Chornohora Off-Trail Routing System
 
-1. **Инициализация проекта и окружения (один раз в начале)**
-* Создай структуру папок и установи зависимости:
-```bash
-cd /Users/mgrishko/study/diploma/off-trail-project
-mkdir -p {.agents/rules,docs,config,pipeline,router,app,static,experiments,tests,data/{raw,processed,qgis,artifacts}}
-pip install earthengine-api rasterio geopandas pandas numpy scipy scikit-learn catboost numba fastapi uvicorn gpxpy pyyaml shapely pyproj
-earthengine authenticate
+**English** | [Русский](README.ru.md)
 
+Probabilistic off-trail hiking route planning for the subalpine belt of the **Chornohora mountain range (Ukrainian Carpathians)**. The system refines ESA WorldCover with a calibrated Sentinel-2 + CatBoost probability map of dense dwarf pine (*Pinus mugo*, locally *zherep*), computes topologically safe optimal routes via a Numba-accelerated $A^*$ engine, and exposes side-by-side **ESA vs ML** route comparison in a lightweight FastAPI + Leaflet web app.
+
+> **Project status:** `v0.6-s2only-preview` (Gate G2 routing verification passed; the blind Gold Standard Test of 150 cells remains strictly sealed — `test_evaluated: false`). Full technical specification: [`docs/SPEC_v3.md`](docs/SPEC_v3.md).
+
+---
+
+## Key Features
+
+* **Data & weights decoupling:** The offline pipeline exports only raster primitives (`layers_vN.npz`), while traversal weights and penalties live in [`config/cost_config.yaml`](config/cost_config.yaml) and are vectorized into an 8-connected directed cost graph at startup (~127 ms).
+* **Calibrated dwarf-pine ML layer:** Multi-season Sentinel-2 (`COPERNICUS/S2_SR_HARMONIZED` + Cloud Score+, summer & autumn composites, 10 m sub-pixel `stdDev` texture) on a strictly aligned 30 m UTM 35N grid (`833 × 1133`, `943,789` cells, `EPSG:32635`), trained with CatBoost (`posterior_sampling=True`), OOF Platt Scaling + Saerens et al. (2002) prior-shift correction, and virtual-ensemble epistemic uncertainty (`unc_ens`).
+* **Risk-aware cost model:** Tobler's hiking function with OSM trail/road priority ($\eta_{\min} = 1.0$), finite summer low-water stream-crossing penalty (`60 s`), strict impassable barriers (`natural=cliff` with `all_touched=True`, standing lakes, and `slope_max_deg > 35°` off-trail), risk-neutral expectation (`mode="ml"`), and additive entropic risk ($c_v^\theta$ via `logaddexp`, `theta_per_hour > 0`) that preserves $A^*$ admissibility.
+* **Topologically safe Numba $A^*$ & smoothing:** `@njit(nogil=True, cache=True)` binary-heap $A^*$ (`float64` `g`-scores, `float32` edge weights), no diagonal corner-cutting past barriers, 4-connected `component_id` for $O(1)$ reachability checks and A/B snapping, plus Douglas–Peucker simplification validated by **Amanatides–Woo supercover** traversal (zero barrier touches, cost increase $\le 2\%$).
+* **Zero-bundler web demo:** Single-process FastAPI backend (`/route`, `/gpx`, `/health`, `/meta`, `/overlays/{filename}`) + standalone Leaflet SPA (`static/index.html`) packaged with `Dockerfile` and `docker-compose.yml`.
+
+---
+
+## Architecture
+
+```text
+Offline GIS & ML Pipeline (pipeline/)
+  [GEE: S2_SR_HARMONIZED Summer+Autumn (Cloud Score+), FABDEM bilinear, ESA fractions]
+  + [OSM: trails, roads, rivers/streams, lakes, cliffs, protected areas] + [QGIS labeling]
+                                        |
+                                        v
+  [CatBoost + Spatial OOF Platt Scaling + Saerens Prior Shift + Virtual Ensembles]
+                                        |
+                                        v
+  data/artifacts/layers_vN.npz (primitives only) + manifest.json + EPSG:3857 PNG overlays
+                                        |
+                                        | docker-compose read-only volumes (:ro)
+                                        | startup (~127 ms): cost_config.yaml -> 8-graph
+                                        v
+Online Service (app/ + router/ + static/)
+  POST /route  --> Numba A* (@njit, nogil=True) --> Douglas-Peucker + Supercover
+                   |_ GeoJSON, elevation profile, time range, risk flags, data_version
+  POST /gpx    --> Stateless GPX export (gpxpy)
+  GET  /       --> Leaflet SPA (ESA vs ML comparison, P_zherep & unc_ens overlays)
 ```
 
+---
 
-* Положи в корень `GEMINI.md`, в `docs/SPEC_v3.md` — финальную спецификацию, в `.agents/rules/` — три файла правил (`gis-ml-pipeline.md`, `routing-engine.md`, `experiments.md`), а `data/raw/` и `*.tif` добавь в `.gitignore`.
+## Verified Gate G2 Results
 
+Verified against `scipy.sparse.csgraph.dijkstra` on `layers_v0_6_s2only.npz` (full report: [`experiments/step3_router_g2/gate_g2_report.json`](experiments/step3_router_g2/gate_g2_report.json)):
 
-2. **Выгрузка и подготовка геоданных (Неделя 1)**
-* **GEE (растры):** запусти `python pipeline/export_gee.py` (с фильтром `MGRS_TILE` на `"35"` и `crsTransform`), дождись статуса `COMPLETED` и скачай из папки Google Drive `offtrail_chornohora_v3` в `data/raw/` три файла: `chornohora_s2_30m.tif`, `chornohora_fabdem_30m.tif`, `chornohora_esa_frac_30m.tif`.
-* **OSM (векторы):** вырежи квадрат Черногоры из дампа Украины и извлеки слои в `data/raw/osm/`:
-```bash
-osmium extract -b 24.22,47.99,24.79,48.26 -s smart data/raw/ukraine-latest-internal.osm.pbf -o data/raw/chornohora.osm.pbf -O
-python pipeline/parse_osm_pbf.py
+* **Exact optimality:** `1,000 / 1,000` random A–B pairs match SciPy Dijkstra with **`max_rel_err = 0.0`** (median $A^*$ latency: `36.3 ms`); all routing modes (`tobler`, `esa`, `ml` at $\theta=0$ and $\theta=2$) verified at `0.0` relative error with entropic monotonicity confirmed.
+* **Latency benchmark** (25 pairs per distance bucket):
 
+| Distance bucket | p50 (ms) | p95 (ms) | p99 (ms) | Median expanded nodes |
+| :--- | ---: | ---: | ---: | ---: |
+| 1–3 km | 2.6 | 4.1 | 6.0 | 9,308 |
+| 3–7 km | 7.8 | 16.8 | 29.8 | 49,769 |
+| 7–15 km | 18.0 | 38.4 | 41.7 | 122,698 |
+| 15–25 km | 53.4 | 87.6 | 88.1 | 367,627 |
+| 25–35 km | 88.2 | 114.7 | 122.5 | 607,488 |
+
+* **Example ESA vs ML off-trail detours (preview `v0.6`):**
+  * *Shpytsi → Hutyn Tomnatyk*: cuts `P(zherep) >= 0.5` intrusion from **`272 m` to `0 m`** (`+11 min`, `4.19 km → 4.55 km`).
+  * *Breskul → Turkul*: cuts `P(zherep) >= 0.5` intrusion from **`297 m` to `85 m`**.
+
+---
+
+## Repository Structure
+
+```text
+.
+├── config/cost_config.yaml           # Traversal weights, barriers, smoothing & UI thresholds
+├── docs/SPEC_v3.md                   # Single Source of Truth specification (Russian)
+├── pipeline/                         # Offline GEE, OSM, QGIS prep, ML training & artifact rendering
+│   ├── export_gee.py                 # Aligned GEE export (crsTransform, UTM 35N)
+│   ├── parse_osm_pbf.py              # OSM PBF extraction into GeoPackages
+│   ├── prepare_step2_qgis.py         # Raster crop (1133x833), FABDEM derivatives, spatial blocks
+│   ├── rasterize_osm.py              # OSM rasterization into data/processed/osm_masks.npz
+│   ├── build_layers_v0.py            # Baseline ESA-only layers_v0_esa.npz builder
+│   ├── run_step2_ml.py               # Spatial CV, ablation, Platt+Saerens, virtual ensembles
+│   └── render_step2_artifacts.py     # Figures + EPSG:3857 PNG overlays for Leaflet
+├── router/                           # Routing core
+│   ├── cost_model.py                 # Config parser, Tobler/ESA/ML/entropic 8-graph builder
+│   └── astar.py                      # Numba A* binary heap, snapping, supercover smoothing
+├── app/main.py                       # FastAPI service (1 worker + threadpool, JIT warm-up)
+├── static/index.html                 # Leaflet SPA UI (ESA vs ML, overlays, elevation, GPX)
+├── tests/                            # Verification & integration tests
+│   ├── test_router_verification.py   # Dijkstra & property verification on layers_v0_esa.npz
+│   ├── test_gate_g2.py               # 1000-pair Gate G2 benchmark & mode checks
+│   └── test_app_api.py               # FastAPI TestClient integration tests
+├── experiments/                      # Preview ML plots & Gate G2 JSON reports
+├── data/artifacts/                   # Manifests, overlay bounds & EPSG:3857 PNGs (.npz gitignored)
+├── Dockerfile
+├── docker-compose.yml
+└── requirements-app.txt
 ```
 
+---
 
-*(При последующей растеризации OSM обязательно отбросить `Point`, у `Polygon` в `trails`/`cliffs`/`water` брать `.boundary`, а также довыгрузить озёра `natural=water` в $\infty$ и подъездные дороги).*
-* **Обрезка, рельеф и заготовки для QGIS:** запусти оба скрипта подряд — они отрежут пустую западную полосу (`col < 200`), положат чистые растры `1133 × 833` (`0%` NaN) и `fabdem_derivatives.npz` в `data/processed/`, а в `data/qgis/` создадут блоки $2 \times 2\text{ км}$ (`train`/`test`) и 150 слепых тестовых ячеек с буфером `150 м`:
+## Quick Start (Web Demo)
+
+> **Note:** Heavy binary rasters and `data/artifacts/layers_*.npz` are gitignored. Ensure either `data/artifacts/layers_v1.npz` or `data/artifacts/layers_v0_6_s2only.npz` has been generated locally (see [Offline Pipeline](#reproducing-the-offline-pipeline) below) before launching the service.
+
+### Option 1: Docker Compose (recommended)
+
 ```bash
-python pipeline/prepare_step2_qgis.py
-python pipeline/fix_step2_test_set.py
-
+docker compose up --build
 ```
 
+Open `http://localhost:8000` in your browser. Both `data/artifacts/` and `config/cost_config.yaml` are mounted read-only (`:ro`), so cost weights can be edited and reloaded on container restart without rebuilding the image.
 
-3. **Пилот разметки, тест на сигнал и E2E-скелет (Недели 1–2)**
-* **В QGIS (`EPSG:32635`):** поверх спутниковой подложки размети 15–20 пилотных полигонов стланика ($\ge 3 \times 3$ ячейки сетки `grid_30m_train.gpkg`) + 15–20 `hard negatives` строго в зелёных `train`-блоках (`train_polygons_pilot.gpkg`), а также вслепую пройди первые 30–40 ячеек из `test_cells_blind_150.gpkg` по сетке $3 \times 3$ (через 1–2 недели переразметишь их для проверки $\kappa \ge 0.7$).
-* **Тест на нулевой сигнал:** запусти `python pipeline/pilot_signal_test.py` (Spatial CV на `train`-блоках: `RandomForest` по одному рельефу против рельефа + Sentinel-2), чтобы подтвердить вклад спектров и решить вопрос по зелёной ольхе.
-* **Параллельно в Antigravity:** собери базовый сквозной прототип (`ESA + Тоблер + A* + Leaflet` в `docker-compose.yml`) и проверь архив реальных off-trail GPX-треков.
+### Option 2: Local Python
 
+```bash
+pip install -r requirements-app.txt
+uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
+```
 
-4. **Финальная разметка, обучение ML и Эксперимент №1 (Недели 3–4, Gate G1)**
-* Доразметь в QGIS обучающую выборку до 60–80 полигонов и все 150 слепых тестовых ячеек.
-* Запусти обучение 5 моделей (`ESA-proxy` в двух вариантах, `Rule-based`, `LogReg`, `RF`, `CatBoost`), абляцию признаков, `Random vs Spatial CV`, OOF Platt Scaling + поправку Саеренса и `virtual_ensembles_predict`.
-* Выполни однократную оценку на закрытом тесте (**Эксперимент №1**) и собери `data/artifacts/layers_v1.npz`, `manifest.json` и PNG-оверлеи `P_zherep` / `unc_ens` в `EPSG:3857`.
+---
 
+## API Endpoints
 
-5. **Ядро Numba $A^*$ и Эксперименты №2–3 (Недели 5–8, Gate G2)**
-* Реализуй `Numba A*` (`@njit(nogil=True)`), запрет диагональных утечек, приоритет троп OSM ($\eta_{\min} = 1.0$) и сглаживание `Douglas-Peucker + supercover` ($\le 1\text{--}2\%$ роста стоимости); проверь совпадение с `scipy.sparse.csgraph.dijkstra` на 1000 парах (`pytest tests/`).
-* Зафиксируй веса в `config/cost_config.yaml` и прогони **Эксперимент №2** (длина вторжения в отложенные полигоны + off-trail сегменты GPX $\ge 300\text{ м}$) и **Эксперимент №3** (чувствительность $\times\{0.5, 1, 2, 5\}$, энтропийный риск $\theta$, кривая Парето, кривая риск–покрытие, разбор ошибок).
+| Method | Path | Description |
+| :--- | :--- | :--- |
+| `GET` | `/` | Serves the Leaflet SPA (`static/index.html`) |
+| `GET` | `/health` | Service status, active `data_version`, grid shape, loaded modes |
+| `GET` | `/meta` | WGS84 bounding box, EPSG:3857 overlay metadata, preset routes, disclaimer |
+| `GET` | `/overlays/{filename}` | Whitelisted PNG overlays from `data/artifacts/` |
+| `POST` | `/route` | Computes `both` / `ml` / `esa` / `tobler` route (`start`, `goal`, optional `theta_per_hour`) returning GeoJSON, elevation profile, time range, risk flags, and ESA vs ML comparison |
+| `POST` | `/gpx` | Stateless GPX XML export (`gpxpy`) from route coordinates |
 
+---
 
-6. **Веб-демо, Docker Compose и защита (Недели 9–12, Gate G3)**
-* Собери `FastAPI` (`/route`, `/gpx`) и `static/index.html` на `Leaflet` (сравнение `ESA vs ML`, профиль высот, экспорт GPX, дисклеймер).
-* Запусти финальный контейнер одной командой `docker compose up --build` (с монтированием `layers_v1.npz` и `cost_config.yaml` как `:ro`) и оформи пояснительную записку и презентацию.
+## Reproducing the Offline Pipeline
+
+1. **Install full pipeline dependencies:**
+   ```bash
+   pip install earthengine-api rasterio geopandas pandas numpy scipy scikit-learn catboost numba fastapi uvicorn gpxpy pyyaml shapely pyproj tifffile matplotlib
+   earthengine authenticate
+   ```
+2. **Export Earth Engine rasters & extract OSM layers:**
+   ```bash
+   python pipeline/export_gee.py
+   # Download chornohora_s2_30m.tif, chornohora_fabdem_30m.tif, chornohora_esa_frac_30m.tif to data/raw/
+   osmium extract -b 24.22,47.99,24.79,48.26 -s smart data/raw/ukraine-latest-internal.osm.pbf -o data/raw/chornohora.osm.pbf -O
+   python pipeline/parse_osm_pbf.py
+   ```
+3. **Crop rasters (`1133 × 833`, 0% NaN), compute terrain derivatives & rasterize OSM:**
+   ```bash
+   python pipeline/prepare_step2_qgis.py
+   python pipeline/rasterize_osm.py
+   python pipeline/build_layers_v0.py
+   ```
+4. **Train calibrated ML model & render Leaflet overlays:**
+   ```bash
+   python pipeline/run_step2_ml.py
+   python pipeline/render_step2_artifacts.py
+   ```
+
+---
+
+## Verification & Tests
+
+```bash
+# Gate G2: 1,000-pair A* vs SciPy Dijkstra verification, all modes, supercover & latency benchmark
+python tests/test_gate_g2.py
+
+# FastAPI integration tests (/health, /meta, /route, /gpx)
+python tests/test_app_api.py
+
+# Baseline ESA-only verification
+python tests/test_router_verification.py
+```
+
+---
+
+## Safety Disclaimer & Data Licenses
+
+* **Navigation safety:** Map resolution is `30 × 30 m` and the model is calibrated strictly for the **summer low-water season**. It does not account for weather, snowpack, windfall, or small rock ledges. Parts of Chornohora fall within the **Carpathian Biosphere Reserve** and **Carpathian National Nature Park**, where special protection rules apply. Never rely on this tool as a substitute for offline topographic maps, GPS, and mountain navigation skills.
+* **Third-party data & attribution:**
+  * **Sentinel-2** (`COPERNICUS/S2_SR_HARMONIZED` + Cloud Score+) — Copernicus / ESA.
+  * **FABDEM 30 m** — Hawker et al. (2022), licensed under **`CC BY-NC-SA 4.0`** (non-commercial research/educational use).
+  * **ESA WorldCover v200** — Zanaga et al. (2022), `CC BY 4.0`.
+  * **OpenStreetMap** contributors — `ODbL`.
