@@ -46,7 +46,7 @@ from shapely.ops import unary_union
 gdal.UseExceptions()
 ogr.UseExceptions()
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 QGIS_DIR = PROJECT_ROOT / "data" / "qgis"
 PROC_DIR = PROJECT_ROOT / "data" / "processed"
 GPX_DIR = PROJECT_ROOT / "data" / "raw" / "gpx" / "curated"
@@ -54,9 +54,7 @@ GPX_DIR = PROJECT_ROOT / "data" / "raw" / "gpx" / "curated"
 OUT_BLOCKS_GPKG = QGIS_DIR / "todo_train_blocks_priority.gpkg"
 OUT_PINS_GPKG = QGIS_DIR / "todo_labeling_pins.gpkg"
 OUT_PNG = QGIS_DIR / "labeling_targets_overview.png"
-ARTIFACT_PNG = Path(
-    "/Users/mgrishko/.gemini/antigravity/brain/45e538e2-9e6a-4102-b172-a72e15e88545/labeling_targets_overview.png"
-)
+ARTIFACT_PNG: Path | None = Path(os.environ["ARTIFACT_PNG_OUT"]) if os.environ.get("ARTIFACT_PNG_OUT") else None
 
 TARGET_EPSG = 32635
 
@@ -575,10 +573,11 @@ def render_overview_png(
     fig.savefig(str(OUT_PNG), dpi=180, facecolor=fig.get_facecolor())
     plt.close(fig)
 
-    ARTIFACT_PNG.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(OUT_PNG, ARTIFACT_PNG)
     print(f"[OK] Обзорная карта PNG: {OUT_PNG}")
-    print(f"[OK] Копия для показа:   {ARTIFACT_PNG}")
+    if ARTIFACT_PNG is not None:
+        ARTIFACT_PNG.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(OUT_PNG, ARTIFACT_PNG)
+        print(f"[OK] Копия для показа:   {ARTIFACT_PNG}")
 
 
 def main() -> None:

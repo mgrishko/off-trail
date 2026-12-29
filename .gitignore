@@ -1,10 +1,8 @@
-==========================================
+# ==========================================
+# Python & Environments
+# ==========================================
 
-Python & Environments
-
-==========================================
-
-pycache/
+__pycache__/
 pipeline/cache/*
 *.py[cod]
 *$py.class
@@ -27,7 +25,7 @@ wheels/
 *.egg
 MANIFEST
 
-Virtual environments
+# Virtual environments
 
 .env
 .venv
@@ -37,48 +35,45 @@ ENV/
 env.bak/
 venv.bak/
 
-==========================================
+# ==========================================
+# ML, Numba & Jupyter
+# ==========================================
 
-ML, Numba & Jupyter
+# Numba JIT compilation cache
 
-==========================================
-
-Numba JIT compilation cache
-
-pycache/.nbc
-pycache/.nbi
+*.nbc
+*.nbi
 .numba_cache/
 
-CatBoost training logs & temp info
+# CatBoost training logs & temp info
 
 catboost_info/
 *.cbm
 
-Jupyter Notebook checkpoints
+# Jupyter Notebook checkpoints
 
 .ipynb_checkpoints/
 
-Testing & Linters
+# Testing & Linters
 
 .pytest_cache/
+.hypothesis/
 .coverage
 htmlcov/
 .mypy_cache/
 .ruff_cache/
 
-==========================================
+# ==========================================
+# GIS, Rasters & Large Project Artifacts
+# ==========================================
 
-GIS, Rasters & Large Project Artifacts
-
-==========================================
-
-Heavy raw and intermediate datasets
+# Heavy raw and intermediate datasets
 
 data/qgis/
 data/raw/
 data/processed/
 
-Large raster, vector & binary files (keep small QGIS gpkg/csv if needed, ignore heavy)
+# Large raster, vector & binary files (keep small QGIS gpkg/csv if needed, ignore heavy)
 
 *.tif
 *.tiff
@@ -93,32 +88,30 @@ Large raster, vector & binary files (keep small QGIS gpkg/csv if needed, ignore 
 *.hdf5
 *.parquet
 
-QGIS temporary/lock/backup files
+# QGIS temporary/lock/backup files
 
 *.qgz~
 *.qgs~
 *-shm
 *-wal
 
-==========================================
-
-Docker, IDE & OS
-
-==========================================
+# ==========================================
+# Docker, IDE & OS
+# ==========================================
 
 .DS_Store
 .AppleDouble
 .LSOverride
 ._*
 
-IDEs
+# IDEs
 
 .vscode/
 .idea/
 *.swp
 *.swo
 
-Local overrides
+# Local overrides
 
 .env.local
 docker-compose.override.yml

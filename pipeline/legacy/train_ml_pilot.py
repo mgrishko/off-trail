@@ -47,7 +47,7 @@ from sklearn.preprocessing import StandardScaler
 
 warnings.filterwarnings("ignore", category=UserWarning)
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 QGIS_DIR = PROJECT_ROOT / "data" / "qgis"
 PROC_DIR = PROJECT_ROOT / "data" / "processed"
 ART_DIR = PROJECT_ROOT / "data" / "artifacts"

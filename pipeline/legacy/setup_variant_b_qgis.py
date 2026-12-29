@@ -37,7 +37,7 @@ import setup_qgis_project_v4 as v4
 
 ogr.UseExceptions()
 
-PROJECT_ROOT = SCRIPT_DIR.parent
+PROJECT_ROOT = SCRIPT_DIR.parent.parent
 QGIS_DIR = PROJECT_ROOT / "data" / "qgis"
 BACKUP_QGZ = QGIS_DIR / "chornohora_labeling_v3_backup.qgz"
 TARGET_QGZ = QGIS_DIR / "chornohora_labeling.qgz"

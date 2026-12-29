@@ -1,3 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chornohora-offtrail"
+version = "0.6.0"
+description = "Probabilistic off-trail routing system for the Chornohora massif (Ukrainian Carpathians)"
+requires-python = ">=3.11"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["router*", "app*", "pipeline*"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
@@ -16,14 +30,9 @@ markers = [
 branch = true
 source = ["router", "app", "pipeline"]
 omit = [
-    "pipeline/setup_qgis_*.py",
-    "pipeline/setup_variant_b_qgis.py",
-    "pipeline/build_labeling_targets.py",
-    "pipeline/train_ml_pilot.py",
-    "pipeline/pilot_signal_test.py",
+    "pipeline/legacy/*",
     "pipeline/render_step2_artifacts.py",
     "pipeline/fetch_osm_gpx.py",
-    "pipeline/crop_map.py",
     "pipeline/analyze_gpx_for_labeling.py",
     "pipeline/inventory_gpx.py",
     "pipeline/check_labeling.py",
@@ -38,3 +47,15 @@ exclude_lines = [
     "if __name__ == .__main__.:",
     "if TYPE_CHECKING:",
 ]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+check_untyped_defs = true

@@ -2,7 +2,7 @@ from pathlib import Path
 import osmnx as ox
 import geopandas as gpd
 
-PROJECT_ROOT = Path("/Users/mgrishko/study/diploma/off-trail-project")
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 OUT_DIR = PROJECT_ROOT / "data" / "raw" / "osm"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 

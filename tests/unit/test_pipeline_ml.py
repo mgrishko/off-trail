@@ -278,7 +278,7 @@ def test_non_eval_modules_never_reference_blind_test_strata_key() -> None:
     allowed = {"prepare_step2_qgis.py", "run_step2_ml.py"}
     checked_dirs = [PROJECT_ROOT / "app", PROJECT_ROOT / "router", PROJECT_ROOT / "pipeline"]
     for d in checked_dirs:
-        for py in sorted(d.glob("*.py")):
+        for py in sorted(d.rglob("*.py")):
             if py.name in allowed:
                 continue
             tree = ast.parse(py.read_text(encoding="utf-8"))
@@ -298,4 +298,17 @@ def test_non_eval_modules_never_reference_blind_test_strata_key() -> None:
                 and id(node) not in docstring_ids
                 and "test_cells_strata_key" in node.value
             ]
-            assert not leaked, f"Executable reference to test_cells_strata_key in {py.name}: {leaked}"
+            assert not leaked, f"Executable reference to test_cells_strata_key in {py}: {leaked}"
+
+
+@pytest.mark.ml_guard
+def test_no_hardcoded_local_user_paths() -> None:
+    """Ни один Python-модуль в router/, app/ и pipeline/ (включая legacy) не должен содержать локальный путь /Users/mgrishko."""
+    checked_dirs = [PROJECT_ROOT / "app", PROJECT_ROOT / "router", PROJECT_ROOT / "pipeline"]
+    offenders: list[str] = []
+    for d in checked_dirs:
+        for py in sorted(d.rglob("*.py")):
+            text = py.read_text(encoding="utf-8")
+            if "/Users/mgrishko" in text:
+                offenders.append(str(py.relative_to(PROJECT_ROOT)))
+    assert not offenders, f"Hardcoded local user path found in: {offenders}"
