@@ -138,12 +138,16 @@ def layers_factory(base_cost_config: dict[str, Any]) -> Callable[..., dict[str, 
 @pytest.fixture
 def make_synthetic_app_client(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     base_cost_config: dict[str, Any],
 ):
-    """Фабрика изолированного TestClient(app) на синтетических слоях в tmp_path."""
+    """Фабрика изолированного TestClient через create_app(settings, service=...) без глобального monkeypatch."""
     from fastapi.testclient import TestClient
-    import app.main as app_main
+
+    from app.main import create_app
+    from app.service import RoutingService
+    from app.settings import AppSettings
+
+    counter = 0
 
     def _create(
         layers: dict[str, np.ndarray] | None = None,
@@ -152,7 +156,9 @@ def make_synthetic_app_client(
         test_evaluated: bool = False,
         create_overlays: bool = True,
     ):
-        art_dir = tmp_path / "artifacts"
+        nonlocal counter
+        counter += 1
+        art_dir = tmp_path / f"artifacts_{counter}"
         art_dir.mkdir(parents=True, exist_ok=True)
 
         if layers is None:
@@ -193,13 +199,15 @@ def make_synthetic_app_client(
                 json.dumps(bounds, ensure_ascii=False), encoding="utf-8"
             )
 
-        fresh_state = app_main.RouterState()
-        monkeypatch.setattr(app_main, "ART_DIR", art_dir)
-        monkeypatch.setattr(app_main, "CFG_PATH", CFG_PATH)
-        monkeypatch.setattr(app_main, "state", fresh_state)
-        monkeypatch.delenv("LAYERS_PATH", raising=False)
-
-        return TestClient(app_main.app), fresh_state, layers, art_dir
+        settings = AppSettings(
+            artifacts_dir=art_dir,
+            cost_config_path=CFG_PATH,
+            layers_path=None,
+            static_dir=PROJECT_ROOT / "static",
+        )
+        svc = RoutingService.from_settings(settings)
+        test_app = create_app(settings, service=svc)
+        return TestClient(test_app), svc, layers, art_dir
 
     return _create
 

@@ -11,6 +11,8 @@ import numpy as np
 import pytest
 
 import app.main as app_main
+from app.service import RoutingService, resolve_artifacts
+from app.settings import AppSettings
 from tests.conftest import CFG_PATH, TINY_PNG_BYTES, make_synthetic_layers, recompute_components
 
 pytestmark = pytest.mark.unit
@@ -35,25 +37,20 @@ def test_fmt_hm_formatting(minutes: float, expected: str) -> None:
     assert app_main._fmt_hm(minutes) == expected
 
 
-def test_resolve_artifacts_priority_and_missing_raises(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_resolve_artifacts_priority_and_missing_raises(tmp_path: Path) -> None:
     art_dir = tmp_path / "artifacts"
     art_dir.mkdir()
-    monkeypatch.setattr(app_main, "ART_DIR", art_dir)
-    monkeypatch.delenv("LAYERS_PATH", raising=False)
+    settings = AppSettings(artifacts_dir=art_dir, cost_config_path=CFG_PATH, layers_path=None)
 
-    st = app_main.RouterState()
-
-    # 1. Отсутствие файла -> RuntimeError при load()
+    # 1. Отсутствие файла -> RuntimeError при загрузке RoutingService
     with pytest.raises(RuntimeError, match="Layers artifact not found"):
-        st.load()
+        RoutingService.from_settings(settings)
 
     # 2. Fallback на layers_v0_6_s2only.npz
     (art_dir / "layers_v0_6_s2only.npz").write_bytes(b"")
     (art_dir / "manifest_v0_6_s2only.json").write_text("{}", encoding="utf-8")
     (art_dir / "overlays_v0_6_bounds.json").write_text("{}", encoding="utf-8")
-    lp, mp, op = st.resolve_artifacts()
+    lp, mp, op = resolve_artifacts(settings)
     assert lp.name == "layers_v0_6_s2only.npz"
     assert mp is not None and mp.name == "manifest_v0_6_s2only.json"
     assert op is not None and op.name == "overlays_v0_6_bounds.json"
@@ -62,17 +59,27 @@ def test_resolve_artifacts_priority_and_missing_raises(
     (art_dir / "layers_v1.npz").write_bytes(b"")
     (art_dir / "manifest.json").write_text("{}", encoding="utf-8")
     (art_dir / "overlays_v1_bounds.json").write_text("{}", encoding="utf-8")
-    lp, mp, op = st.resolve_artifacts()
+    lp, mp, op = resolve_artifacts(settings)
     assert lp.name == "layers_v1.npz"
     assert mp is not None and mp.name == "manifest.json"
     assert op is not None and op.name == "overlays_v1_bounds.json"
 
-    # 4. Переопределение через LAYERS_PATH
+    # 4. Переопределение через LAYERS_PATH: не подменяет чужой manifest_v0_6_s2only.json / overlays!
     custom = tmp_path / "custom.npz"
     custom.write_bytes(b"")
-    monkeypatch.setenv("LAYERS_PATH", str(custom))
-    lp, _, _ = st.resolve_artifacts()
+    lp, mp, op = resolve_artifacts(AppSettings(artifacts_dir=art_dir, cost_config_path=CFG_PATH, layers_path=custom))
     assert lp == custom
+    assert mp is None
+    assert op is None
+
+    # 5. Кастомный LAYERS_PATH с совпадающим manifest_<tag>.json корректно находит свой манифест
+    custom_v2 = art_dir / "layers_v2_exp.npz"
+    custom_v2.write_bytes(b"")
+    (art_dir / "manifest_v2_exp.json").write_text("{}", encoding="utf-8")
+    lp, mp, op = resolve_artifacts(AppSettings(artifacts_dir=art_dir, cost_config_path=CFG_PATH, layers_path=custom_v2))
+    assert lp == custom_v2
+    assert mp is not None and mp.name == "manifest_v2_exp.json"
+    assert op is None
 
 
 def test_coordinate_roundtrip_rc_latlon(make_synthetic_app_client) -> None:
@@ -311,15 +318,25 @@ def test_route_unreachable_snap_none_and_disjoint_components(
         assert d["reachable"] is False
         assert "слишком далеко" in d["reason"]
 
-    # 2. Прямая проверка O(1) отказа по component_id в _compute_single_route
+    # 2. Прямая проверка O(1) отказа по component_id в RoutingService.compute_single_route_rc
     layers2 = make_synthetic_layers(h=10, w=10, cfg=base_cost_config)
     layers2["cliff"][:, 5] = True
     recompute_components(layers2, base_cost_config)
     client2, state2, _, _ = make_synthetic_app_client(layers2)
     with client2:
-        res_disjoint = app_main._compute_single_route("ml", 2, 2, 2, 8, 0.0, 0.0, 0.0)
+        res_disjoint = state2.compute_single_route_rc("ml", 2, 2, 2, 8, 0.0, 0.0, 0.0).model_dump(exclude_none=True)
         assert res_disjoint["reachable"] is False
         assert "разных несвязных" in res_disjoint["reason"]
+
+
+def test_openapi_schema_exposes_typed_response_models(make_synthetic_app_client) -> None:
+    """OpenAPI-схема должна содержать типизированные Pydantic response_model."""
+    client, _, _, _ = make_synthetic_app_client()
+    with client:
+        resp = client.get("/openapi.json")
+        assert resp.status_code == 200
+        schemas = resp.json()["components"]["schemas"]
+        assert {"HealthResponse", "MetaResponse", "SingleRouteResponse", "BothRoutesResponse"} <= set(schemas.keys())
 
 
 def test_regression_b5_route_validation_out_of_bounds_and_invalid_inputs(make_synthetic_app_client) -> None:

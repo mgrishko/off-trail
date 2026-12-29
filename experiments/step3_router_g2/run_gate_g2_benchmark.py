@@ -15,7 +15,7 @@ from pathlib import Path
 
 os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/numba_cache")
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
@@ -28,6 +28,8 @@ from router import (
     astar_search,
     build_graph,
     compute_route_stats,
+    compute_zherep_exposure,
+    format_duration_hm,
     load_config,
     load_layers,
     smooth_route_supercover,
@@ -98,30 +100,8 @@ def check_supercover(
     assert sm_cost_s <= raw_cost_s * 1.02 + 1e-6, f"Smoothing exceeded 2%: {sm_cost_s:.3f} > {raw_cost_s * 1.02:.3f}"
 
 
-def zherep_exposure(rows: np.ndarray, cols: np.ndarray, layers: dict[str, np.ndarray], cell_size_m: float) -> tuple[float, float]:
-    """Средняя p_zherep и длина (м) участков с p_zherep >= 0.5 вдоль off-trail частей маршрута."""
-    p_z = layers["p_zherep"]
-    tr = layers["trail"].astype(np.bool_) | layers["road"].astype(np.bool_)
-    sub = layers["subalpine"].astype(np.bool_)
-    eff_p = np.where(sub & (~tr), p_z, 0.0)
-    vals = eff_p[rows, cols]
-    zh_len_m = 0.0
-    for i in range(len(rows) - 1):
-        r0, c0 = int(rows[i]), int(cols[i])
-        r1, c1 = int(rows[i + 1]), int(cols[i + 1])
-        step_m = math.hypot(float(r1 - r0), float(c1 - c0)) * cell_size_m
-        if 0.5 * (eff_p[r0, c0] + eff_p[r1, c1]) >= 0.5:
-            zh_len_m += step_m
-    return float(np.mean(vals)), float(zh_len_m)
-
-
-def fmt_hm(time_min: float) -> str:
-    hrs = int(time_min // 60)
-    mins = int(round(time_min % 60))
-    if mins == 60:
-        hrs += 1
-        mins = 0
-    return f"{hrs}ч {mins:02d}м"
+zherep_exposure = compute_zherep_exposure
+fmt_hm = format_duration_hm
 
 
 def main() -> None:

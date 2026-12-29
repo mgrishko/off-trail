@@ -78,16 +78,24 @@
 │   ├── build_layers_v0.py            # Сборка базового ESA-only артефакта layers_v0_esa.npz
 │   ├── run_step2_ml.py               # Spatial CV, абляция, Platt+Saerens, виртуальные ансамбли
 │   └── render_step2_artifacts.py     # Графики + PNG-оверлеи в EPSG:3857 для Leaflet
-├── router/                           # Ядро маршрутизации
-│   ├── cost_model.py                 # Парсер конфига, сборка 8-графа (Tobler/ESA/ML/энтроп. риск)
-│   └── astar.py                      # Numba A* с бинарной кучей, привязка A/B, supercover
-├── app/main.py                       # FastAPI-сервис (1 воркер + threadpool, прогрев JIT)
+├── router/                           # Ядро маршрутизации (5 модулей + ленивый __init__)
+│   ├── schemas.py                    # Frozen Pydantic v2 CostConfig, RasterLayers, RoutingGraph
+│   ├── cost_model.py                 # Построение 8-графа (Tobler/ESA/ML/энтроп. риск), барьеры, привязка
+│   ├── astar.py                      # Ядро поиска пути Numba @njit(nogil=True) A* с бинарной кучей
+│   ├── smoothing.py                  # Douglas-Peucker + Amanatides-Woo supercover и аналитика маршрута
+│   └── engine.py                     # CoordinateMapper (4-угловой bbox) и фасад RoutingEngine
+├── app/                              # FastAPI-сервис (1 воркер + threadpool, DI через create_app)
+│   ├── settings.py                   # AppSettings (env/DI), пресеты и дисклеймер
+│   ├── schemas.py                    # Request/Response Pydantic v2 схемы OpenAPI
+│   ├── service.py                    # RoutingService, резолвер артефактов, GeoJSON и экспорт GPX
+│   ├── routes.py                     # FastAPI APIRouter с Depends(get_routing_service)
+│   └── main.py                       # Фабрика create_app() и точка входа uvicorn (app.main:app)
 ├── static/index.html                 # SPA UI на Leaflet (ESA vs ML, оверлеи, профиль, GPX)
-├── tests/                            # Верификация и интеграционные тесты
-│   ├── test_router_verification.py   # Сверка с Дейкстрой и property-тесты на layers_v0_esa.npz
-│   ├── test_gate_g2.py               # Верификация Gate G2 на 1000 парах и бенчмарк p50/p95/p99
-│   └── test_app_api.py               # Интеграционные тесты FastAPI через TestClient
-├── experiments/                      # Превью-графики ML и JSON-отчёты Gate G2
+├── tests/                            # Набор pytest (unit, Hypothesis property, anti-leak гарды, integration)
+│   ├── unit/                         # Изолированные unit-тесты и научные AST-гарды
+│   ├── property/                     # Property-based инварианты на Hypothesis
+│   └── integration/                  # Golden-маршруты, E2E FastAPI и Gate G2 pytest
+├── experiments/                      # Превью-графики ML, JSON-отчёты Gate G2 и скрипты бенчмарков
 ├── data/artifacts/                   # Манифесты, границы и PNG-оверлеи EPSG:3857 (.npz в .gitignore)
 ├── Dockerfile
 ├── docker-compose.yml
@@ -161,14 +169,17 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
 ## Верификация и тесты
 
 ```bash
-# Gate G2: сверка A* со SciPy Dijkstra на 1000 парах, все режимы, supercover и бенчмарк p50/p95/p99
-python tests/test_gate_g2.py
+# Быстрые unit-тесты, Hypothesis property-тесты и anti-leakage гарды (без .npz)
+pytest -m "unit or property or ml_guard"
 
-# Интеграционные тесты FastAPI (/health, /meta, /route, /gpx)
-python tests/test_app_api.py
+# Golden-маршруты Черногоры и E2E-тесты FastAPI (требуется локальный layers_v0_6_s2only.npz)
+pytest -m "integration and not slow"
 
-# Базовая проверка на ESA-only артефакте
-python tests/test_router_verification.py
+# Полная верификация Gate G2: 1000 пар A* vs SciPy Dijkstra и проверка SLA
+pytest -m slow
+
+# Пересборка отчёта experiments/step3_router_g2/gate_g2_report.json с разбивкой задержек по дистанциям
+python experiments/step3_router_g2/run_gate_g2_benchmark.py
 ```
 
 ---

@@ -78,16 +78,24 @@ Verified against `scipy.sparse.csgraph.dijkstra` on `layers_v0_6_s2only.npz` (fu
 │   ├── build_layers_v0.py            # Baseline ESA-only layers_v0_esa.npz builder
 │   ├── run_step2_ml.py               # Spatial CV, ablation, Platt+Saerens, virtual ensembles
 │   └── render_step2_artifacts.py     # Figures + EPSG:3857 PNG overlays for Leaflet
-├── router/                           # Routing core
-│   ├── cost_model.py                 # Config parser, Tobler/ESA/ML/entropic 8-graph builder
-│   └── astar.py                      # Numba A* binary heap, snapping, supercover smoothing
-├── app/main.py                       # FastAPI service (1 worker + threadpool, JIT warm-up)
+├── router/                           # Routing core (5 focused modules + lazy Numba __init__)
+│   ├── schemas.py                    # Frozen Pydantic v2 CostConfig, RasterLayers, RoutingGraph
+│   ├── cost_model.py                 # Tobler/ESA/ML/entropic 8-graph builder, barriers & snapping
+│   ├── astar.py                      # Numba @njit(nogil=True) A* binary-heap search kernel
+│   ├── smoothing.py                  # Douglas-Peucker + Amanatides-Woo supercover & route stats
+│   └── engine.py                     # CoordinateMapper (4-corner bbox) & RoutingEngine facade
+├── app/                              # FastAPI service (1 worker + threadpool, DI via create_app)
+│   ├── settings.py                   # AppSettings (env/DI), presets & disclaimer
+│   ├── schemas.py                    # Request & Response Pydantic v2 OpenAPI models
+│   ├── service.py                    # RoutingService, artifact resolution, GeoJSON & GPX export
+│   ├── routes.py                     # FastAPI APIRouter with Depends(get_routing_service)
+│   └── main.py                       # create_app() factory & uvicorn entrypoint (app.main:app)
 ├── static/index.html                 # Leaflet SPA UI (ESA vs ML, overlays, elevation, GPX)
-├── tests/                            # Verification & integration tests
-│   ├── test_router_verification.py   # Dijkstra & property verification on layers_v0_esa.npz
-│   ├── test_gate_g2.py               # 1000-pair Gate G2 benchmark & mode checks
-│   └── test_app_api.py               # FastAPI TestClient integration tests
-├── experiments/                      # Preview ML plots & Gate G2 JSON reports
+├── tests/                            # Pytest suite (unit, Hypothesis property, ML guards, integration)
+│   ├── unit/                         # Isolated unit tests & scientific anti-leakage AST guards
+│   ├── property/                     # Hypothesis mathematical & topological invariant tests
+│   └── integration/                  # Golden signature routes, E2E FastAPI & Gate G2 pytest
+├── experiments/                      # Preview ML plots, Gate G2 JSON reports & benchmark runners
 ├── data/artifacts/                   # Manifests, overlay bounds & EPSG:3857 PNGs (.npz gitignored)
 ├── Dockerfile
 ├── docker-compose.yml
@@ -161,14 +169,17 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
 ## Verification & Tests
 
 ```bash
-# Gate G2: 1,000-pair A* vs SciPy Dijkstra verification, all modes, supercover & latency benchmark
-python tests/test_gate_g2.py
+# Fast unit tests, Hypothesis property invariants & ML anti-leakage guards (no .npz required)
+pytest -m "unit or property or ml_guard"
 
-# FastAPI integration tests (/health, /meta, /route, /gpx)
-python tests/test_app_api.py
+# Golden signature routes & FastAPI E2E integration tests (requires local layers_v0_6_s2only.npz)
+pytest -m "integration and not slow"
 
-# Baseline ESA-only verification
-python tests/test_router_verification.py
+# Full Gate G2: 1,000-pair A* vs SciPy Dijkstra verification & SLA check
+pytest -m slow
+
+# Regenerate experiments/step3_router_g2/gate_g2_report.json with distance-bucket latency stats
+python experiments/step3_router_g2/run_gate_g2_benchmark.py
 ```
 
 ---

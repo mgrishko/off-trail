@@ -11,7 +11,7 @@ from pathlib import Path
 
 os.environ.setdefault("NUMBA_CACHE_DIR", "/tmp/numba_cache")
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
@@ -24,6 +24,7 @@ from router import (
     astar_search,
     build_graph,
     compute_route_stats,
+    format_duration_hm,
     load_config,
     load_layers,
     smooth_route_supercover,
@@ -281,13 +282,9 @@ def main() -> None:
         )
 
         stats = compute_route_stats(r_arr, c_arr, sr_sm, sc_sm, cost_a, sm_cost, layers, cell_size_m)
-        hours = int(stats["time_min"] // 60)
-        mins = int(round(stats["time_min"] % 60))
-        if mins == 60:
-            hours += 1
-            mins = 0
+        time_str = format_duration_hm(stats["time_min"])
         print(
-            f"  {spec['label']:22s} | дист={stats['distance_km']:.2f} км | время={hours}ч {mins:02d}м "
+            f"  {spec['label']:22s} | дист={stats['distance_km']:.2f} км | время={time_str} "
             f"({stats['time_min']:.1f} мин) | +{stats['ascent_m']:.0f}м / -{stats['descent_m']:.0f}м | "
             f"тропа={stats['trail_pct']:.1f}% | броды={stats['water_crossings']} | "
             f"A*={astar_ms:.1f} мс | rel_err={rel_err:.2e} | узлов: {stats['n_raw_points']}->{stats['n_smooth_points']}"
@@ -302,7 +299,7 @@ def main() -> None:
                 "distance_km": round(stats["distance_km"], 2),
                 "smooth_distance_km": round(stats["smooth_distance_km"], 2),
                 "time_min": round(stats["time_min"], 1),
-                "time_str": f"{hours}ч {mins:02d}м",
+                "time_str": time_str,
                 "ascent_m": round(stats["ascent_m"]),
                 "descent_m": round(stats["descent_m"]),
                 "trail_pct": round(stats["trail_pct"], 1),
