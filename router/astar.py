@@ -325,6 +325,12 @@ def _segment_supercover_cost(
     base_speed_ms: float,
     slope_decay: float,
     optimal_slope: float,
+    *,
+    theta_per_hour: float = 0.0,
+    w_esa: np.ndarray | None = None,
+    apply_ml: np.ndarray | None = None,
+    p_zherep: np.ndarray | None = None,
+    w_zherep: float = 15.0,
 ) -> float | None:
     """Оценить проходимость и стоимость упрощённого отрезка через supercover."""
     cells = supercover_ray_cells(r0, c0, r1, c1)
@@ -342,6 +348,15 @@ def _segment_supercover_cost(
     h_end = float(dem_arr[r1, c1])
     total_dh = h_end - h_start
     chord_slope = total_dh / chord_m
+    v_ms = base_speed_ms * math.exp(-slope_decay * abs(chord_slope - optimal_slope))
+
+    use_entropic = (
+        theta_per_hour > 0.0
+        and w_esa is not None
+        and apply_ml is not None
+        and p_zherep is not None
+    )
+    theta_s = theta_per_hour / 3600.0 if use_entropic else 0.0
 
     total_cost = 0.0
     for idx, (cr, cc, dt) in enumerate(cells):
@@ -352,8 +367,18 @@ def _segment_supercover_cost(
         if dt <= 0.0:
             continue
         seg_l = chord_m * dt
-        v_ms = base_speed_ms * math.exp(-slope_decay * abs(chord_slope - optimal_slope))
-        total_cost += float(eta[cr, cc]) * seg_l / v_ms
+        t_seg = seg_l / v_ms
+        if use_entropic and bool(apply_ml[cr, cc]):
+            p_c = min(max(float(p_zherep[cr, cc]), 1e-9), 1.0 - 1e-9)
+            total_cost += float(
+                np.logaddexp(
+                    math.log1p(-p_c) + theta_s * t_seg * float(w_esa[cr, cc]),
+                    math.log(p_c) + theta_s * t_seg * float(w_zherep),
+                )
+                / theta_s
+            )
+        else:
+            total_cost += float(eta[cr, cc]) * t_seg
 
     return total_cost
 
@@ -368,11 +393,16 @@ def smooth_route_supercover(
 ) -> tuple[np.ndarray, np.ndarray, float]:
     """Безопасное сглаживание Дугласа-Пейкера + supercover с контролем роста стоимости <= max_cost_increase_pct."""
     n = len(rows)
-    if n <= 2:
-        raw_cost = 0.0
-        return rows.copy(), cols.copy(), raw_cost
+    if n <= 1:
+        return rows.copy(), cols.copy(), 0.0
 
     dir_lookup = {d: idx for idx, d in enumerate(DIRS)}
+    if n == 2:
+        d = (int(rows[1] - rows[0]), int(cols[1] - cols[0]))
+        d_idx = dir_lookup[d]
+        raw_cost = float(edge_cost[d_idx, int(rows[0]), int(cols[0])])
+        return rows.copy(), cols.copy(), raw_cost
+
     prefix_cost = np.zeros(n, dtype=np.float64)
     for i in range(n - 1):
         d = (int(rows[i + 1] - rows[i]), int(cols[i + 1] - cols[i]))
@@ -394,6 +424,13 @@ def smooth_route_supercover(
     base_speed_ms = float(tobler_cfg["base_speed_kmh"]) / 3.6
     slope_decay = float(tobler_cfg["slope_decay"])
     optimal_slope = float(tobler_cfg["optimal_slope"])
+
+    use_entropic = bool(graph.get("use_entropic", False))
+    theta_per_hour = float(graph.get("theta_per_hour", 0.0)) if use_entropic else 0.0
+    w_esa = graph.get("w_esa") if use_entropic else None
+    apply_ml = graph.get("apply_ml") if use_entropic else None
+    p_zherep = layers.get("p_zherep") if use_entropic else None
+    w_zherep = float(graph.get("w_zherep", cfg["ml_zherep"]["w_zherep"]))
 
     # Итеративно принимаем упрощённые хорды; если сегмент нарушает барьер или лимит цены — откатываемся к сырым узлам
     accepted_indices: list[int] = [cand_indices[0]]
@@ -422,6 +459,11 @@ def smooth_route_supercover(
             base_speed_ms,
             slope_decay,
             optimal_slope,
+            theta_per_hour=theta_per_hour,
+            w_esa=w_esa,
+            apply_ml=apply_ml,
+            p_zherep=p_zherep,
+            w_zherep=w_zherep,
         )
         if seg_cost is not None and seg_cost <= orig_seg_cost * max_inc_ratio:
             accepted_indices.append(i1)

@@ -1,0 +1,301 @@
+"""Модульные тесты статистики/калибровки ML и научные anti-leak гарды (SPEC_v3 §4, §7.1)."""
+
+from __future__ import annotations
+
+import ast
+import math
+from pathlib import Path
+
+import geopandas as gpd
+import numpy as np
+import pandas as pd
+import pytest
+import rasterio
+from rasterio.transform import from_origin
+from shapely.geometry import box
+
+from pipeline import run_step2_ml as ml
+from tests.conftest import PROJECT_ROOT
+
+pytestmark = pytest.mark.unit
+
+
+# ---------------------------------------------------------------------------
+# Калибровка и статистические функции (перенос и расширение --mode self-test)
+# ---------------------------------------------------------------------------
+
+
+def test_saerens_prior_shift_identity_monotonicity_and_invertibility() -> None:
+    p = np.array([0.0, 0.1, 0.3, 0.5, 0.7, 0.9, 1.0], dtype=np.float64)
+
+    # Тождество при pi_real == pi_train (для внутренних точек)
+    p_mid = p[1:-1]
+    assert np.allclose(ml.apply_saerens_prior_shift(p_mid, 0.3, 0.3), p_mid, atol=1e-12)
+
+    # Сдвиг вниз/вверх и строгая монотонность
+    p_dn = ml.apply_saerens_prior_shift(p_mid, 0.35, 0.10)
+    p_up = ml.apply_saerens_prior_shift(p_mid, 0.15, 0.65)
+    assert np.all(p_dn < p_mid) and np.all(np.diff(p_dn) > 0)
+    assert np.all(p_up > p_mid) and np.all(np.diff(p_up) > 0)
+
+    # Обратимость сдвига
+    p_back = ml.apply_saerens_prior_shift(p_dn, 0.10, 0.35)
+    assert np.allclose(p_back, p_mid, atol=1e-10)
+
+    # Граничные 0.0 и 1.0 остаются конечными и строго в (0, 1)
+    p_ext = ml.apply_saerens_prior_shift(p, 0.3, 0.1)
+    assert np.all(np.isfinite(p_ext)) and np.all((p_ext > 0.0) & (p_ext < 1.0))
+
+
+def test_wilson_ci_edges_and_monotonic_width() -> None:
+    assert ml.wilson_ci(0, 0) == (0.0, 0.0)
+    lo0, hi0 = ml.wilson_ci(0, 10)
+    lo1, hi1 = ml.wilson_ci(10, 10)
+    assert lo0 == pytest.approx(0.0, abs=1e-12) and 0.0 < hi0 < 0.35
+    assert 0.65 < lo1 < 1.0 and hi1 == pytest.approx(1.0, abs=1e-12)
+
+    # С ростом выборки ширина интервала сужается
+    a1, b1 = ml.wilson_ci(8, 10)
+    a2, b2 = ml.wilson_ci(80, 100)
+    assert a1 < 0.8 < b1
+    assert (b2 - a2) < (b1 - a1)
+
+
+def test_olofsson_prevalence_exact_and_renormalization() -> None:
+    y = np.array([1, 1, 1, 0, 0, 0, 0, 0, 0, 0])
+    s = np.array(["A", "A", "A", "A", "B", "B", "B", "B", "B", "B"])
+    pi_hat, se_hat = ml.olofsson_prevalence(y, s, {"A": 0.2, "B": 0.8})
+    # A: 3/4 = 0.75 * 0.2 = 0.15; B: 0/6 = 0 * 0.8 = 0 => 0.15
+    assert pi_hat == pytest.approx(0.15, abs=1e-12)
+    assert se_hat == pytest.approx(math.sqrt(0.2**2 * (0.75 * 0.25) / 3.0), abs=1e-12)
+
+    # Если одна страта отсутствует в выборке, оставшиеся веса перенормируются
+    pi_sub, _ = ml.olofsson_prevalence(np.array([1, 0]), np.array(["A", "A"]), {"A": 0.2, "B": 0.8})
+    assert pi_sub == pytest.approx(0.5)
+
+    with pytest.raises(ValueError, match="No valid stratum weights"):
+        ml.olofsson_prevalence(y, s, {"UNKNOWN": 1.0})
+
+
+def test_mcnemar_exact_p_cases_and_symmetry() -> None:
+    y = np.array([1, 1, 1, 0, 0, 0])
+    a = np.array([1, 1, 1, 0, 0, 0])
+    b = np.array([0, 0, 0, 0, 0, 0])
+
+    # Идентичные предсказания -> p = 1.0
+    eq = ml.mcnemar_exact_p(y, a, a)
+    assert eq["n_discordant"] == 0 and eq["p_exact"] == 1.0
+
+    # Асимметрия + симметрия относительно перестановки (a, b)
+    ab = ml.mcnemar_exact_p(y, a, b)
+    ba = ml.mcnemar_exact_p(y, b, a)
+    assert ab["b_a_only"] == 3 and ab["c_b_only"] == 0 and ab["p_exact"] == pytest.approx(0.25)
+    assert ba["b_a_only"] == 0 and ba["c_b_only"] == 3 and ba["p_exact"] == ab["p_exact"]
+
+
+def test_block_bootstrap_metrics_determinism_and_degenerate_skip() -> None:
+    rng = np.random.default_rng(7)
+    y = np.array([1] * 20 + [0] * 40)
+    p = np.clip(y * 0.65 + rng.uniform(0.0, 0.35, size=60), 0.01, 0.99)
+    bl = np.repeat(np.arange(10), 6)
+
+    bb1 = ml.block_bootstrap_metrics(y, p, bl, n_boot=150, seed=42)
+    bb2 = ml.block_bootstrap_metrics(y, p, bl, n_boot=150, seed=42)
+    assert bb1 == bb2
+    assert bb1["pr_auc_ci95"][0] <= bb1["pr_auc_ci95"][1]
+    assert bb1["roc_auc_ci95"][0] <= bb1["roc_auc_ci95"][1]
+    assert bb1["f2_ci95"][0] <= bb1["f2_ci95"][1]
+    assert bb1["n_valid_boot"][0] > 0
+
+    # Если все метки одного класса -> 0 валидных бутстрепов, но без падения
+    bb_zero = ml.block_bootstrap_metrics(np.zeros(12, dtype=int), np.full(12, 0.2), np.repeat(np.arange(3), 4), n_boot=20)
+    assert bb_zero["n_valid_boot"] == [0] and bb_zero["pr_auc_ci95"] == [0.0, 0.0]
+
+
+def test_compute_metrics_and_reliability_bins() -> None:
+    y = np.array([0, 0, 0, 1, 1, 1])
+    p = np.array([0.0, 0.15, 0.35, 0.65, 0.85, 1.0])
+    preds = (p >= 0.5).astype(int)
+
+    m_prob = ml.compute_metrics(y, p, preds)
+    assert m_prob["recall"] == 1.0 and m_prob["precision"] == 1.0 and m_prob["pr_auc"] == 1.0
+    assert m_prob["log_loss"] is not None and m_prob["brier"] is not None
+
+    m_bin = ml.compute_metrics(y, None, preds, is_binary_only=True)
+    assert m_bin["pr_auc"] is None and m_bin["roc_auc"] is None and m_bin["log_loss"] is None
+
+    bins = ml.reliability_bins(y, p, n_bins=5)
+    assert len(bins) == 5
+    # Крайние значения 0.0 и 1.0 не теряются — сумма n равна len(y)
+    assert sum(int(b["n"]) for b in bins) == len(y)
+    assert bins[-1]["bin"].endswith("]")
+
+
+def test_fit_and_predict_rule_based_recovers_threshold() -> None:
+    df = pd.DataFrame(
+        {
+            "dem": [1300.0, 1600.0, 1700.0, 1750.0, 2050.0, 1650.0],
+            "NDVI_sum_mean": [0.85, 0.82, 0.85, 0.60, 0.85, 0.83],
+            "NDMI_sum_mean": [0.45, 0.42, 0.45, 0.45, 0.45, 0.20],
+        }
+    )
+    y = np.array([0, 1, 1, 0, 0, 0])
+    params = ml.fit_rule_based(df, y)
+    preds = ml.predict_rule_based(df, params)
+    assert np.array_equal(preds, y)
+
+
+def test_sha256_file_and_save_geotiff(tmp_path: Path) -> None:
+    f = tmp_path / "sample.bin"
+    f.write_bytes(b"chornohora")
+    h1 = ml.sha256_file(f)
+    assert len(h1) == 64 and h1 == ml.sha256_file(f)
+
+    tif = tmp_path / "out.tif"
+    arr = np.linspace(0.0, 1.0, 16, dtype=np.float32).reshape(4, 4)
+    profile = {
+        "driver": "GTiff",
+        "height": 4,
+        "width": 4,
+        "count": 1,
+        "dtype": "float32",
+        "crs": "EPSG:32635",
+        "transform": from_origin(300000.0, 5346000.0, 30.0, 30.0),
+    }
+    ml.save_geotiff(tif, arr, profile)
+    with rasterio.open(tif) as src:
+        assert src.shape == (4, 4)
+        assert np.allclose(src.read(1), arr)
+
+
+# ---------------------------------------------------------------------------
+# Научные anti-leakage гарды (@pytest.mark.ml_guard)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.ml_guard
+def test_feature_guards_no_clear_obs_and_no_20m_std() -> None:
+    """SPEC_v3 §3: clear_obs не подаётся в ML; stdDev считается строго по 10-м каналам."""
+    assert "clear_obs" not in ml.FABDEM_COLS
+    assert "clear_obs" not in ml.S2_ONLY_COLS
+    assert "clear_obs" not in ml.FULL_ML_COLS
+    for step_name, cols in ml.ABLATION_SETS:
+        assert "clear_obs" not in cols, f"clear_obs leaked into ablation step {step_name}"
+
+    forbidden_20m = ("B5", "B6", "B7", "B8A", "B11", "B12", "NDMI")
+    for col in ml.S2_STD_10M_COLS:
+        assert not any(col.startswith(band) for band in forbidden_20m), f"20m stdDev forbidden: {col}"
+    assert "dem" not in ml.S2_ONLY_COLS and "slope_deg" not in ml.S2_ONLY_COLS
+
+
+@pytest.mark.ml_guard
+def test_make_splits_spatial_zero_block_leakage() -> None:
+    n = 60
+    X = np.zeros((n, 3), dtype=np.float32)
+    groups = np.repeat(np.arange(10), 6)
+    # 5 положительных и 5 отрицательных блоков (или смешанных)
+    y = np.tile([1, 1, 0, 0, 0, 0], 10)
+
+    sp_splits = ml.make_splits(X, y, groups, spatial=True, n_splits=5)
+    assert len(sp_splits) == 5
+    for tr, va in sp_splits:
+        assert set(groups[tr]).isdisjoint(set(groups[va]))
+
+    rnd_splits = ml.make_splits(X, y, groups, spatial=False, n_splits=5)
+    assert len(rnd_splits) == 5
+
+    # Недостаточно блоков одного класса -> ValueError
+    with pytest.raises(ValueError, match="Insufficient blocks"):
+        ml.make_splits(X, np.where(groups == 0, 1, 0), groups, spatial=True, n_splits=5)
+
+
+@pytest.mark.ml_guard
+def test_extract_train_dataset_blocks_leakage_caps_pixels_and_drops_outside_subalpine() -> None:
+    shape = (20, 20)
+    transform = from_origin(300000.0, 5346000.0, 30.0, 30.0)
+    # Левая половина — train block 0, правая — test block 1
+    blocks = gpd.GeoDataFrame(
+        [
+            {"block_id": 0, "split": "train", "r0": 0, "r1": 20, "c0": 0, "c1": 10, "geometry": box(300000, 5345400, 300300, 5346000)},
+            {"block_id": 1, "split": "test", "r0": 0, "r1": 20, "c0": 10, "c1": 20, "geometry": box(300300, 5345400, 300600, 5346000)},
+        ],
+        crs="EPSG:32635",
+    )
+
+    extract_cols = ml.FULL_ML_COLS + ["clear_obs", "esa_frac_10", "esa_frac_20", "esa_frac_30", "esa_frac_60"]
+    features = {k: np.full(shape, 0.5, dtype=np.float32) for k in extract_cols}
+    features["dem"] = np.full(shape, 1500.0, dtype=np.float32)
+    features["dem"][15:20, :] = 1000.0  # ниже субальпики
+
+    # 1. Утечка: полигон пересекает test-блок -> AssertionError
+    leaking_polys = gpd.GeoDataFrame(
+        [{"fid": 99, "class_id": 1, "subtype": "pinus_mugo", "geometry": box(300250, 5345700, 300400, 5345900)}],
+        crs="EPSG:32635",
+    )
+    with pytest.raises(AssertionError, match="LEAKAGE DETECTED"):
+        ml.extract_train_dataset(leaking_polys, blocks, features, transform, shape)
+
+    # 2. Корректный большой полигон (> MAX_PX_PER_POLY пикселей, строго внутри train без касания границы test)
+    #    + полигон ниже 1200 м (отсеивается) + маленький (< буфер)
+    clean_polys = gpd.GeoDataFrame(
+        [
+            {"fid": 1, "class_id": 1, "subtype": "pinus_mugo", "geometry": box(300000, 5345600, 300280, 5346000)},  # большой
+            {"fid": 2, "class_id": 0, "subtype": "meadow", "geometry": box(300030, 5345400, 300240, 5345550)},       # ниже 1200 м
+            {"fid": 3, "class_id": 0, "subtype": "tiny", "geometry": box(300050, 5345900, 300070, 5345920)},         # схлопнется от -15 м
+        ],
+        crs="EPSG:32635",
+    )
+    df, dropped = ml.extract_train_dataset(clean_polys, blocks, features, transform, shape)
+    assert len(df) == ml.MAX_PX_PER_POLY
+    assert set(df["fid"].unique()) == {1}
+    assert set(dropped) == {2, 3}
+    assert (df["block_id"] == 0).all()
+
+
+@pytest.mark.ml_guard
+def test_eval_test_once_refuses_without_confirm_flag_and_never_reads_test(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Золотой тест НИКОГДА не должен открываться без --confirm-one-shot."""
+    read_called = False
+
+    def _forbid_read(*args, **kwargs):
+        nonlocal read_called
+        read_called = True
+        raise AssertionError("Blind test file must NOT be read without --confirm-one-shot!")
+
+    monkeypatch.setattr(gpd, "read_file", _forbid_read)
+    monkeypatch.setattr(pd, "read_csv", _forbid_read)
+
+    with pytest.raises(SystemExit, match="REFUSED"):
+        ml.run_eval_test_once("s2_only", confirm_one_shot=False)
+    assert read_called is False
+
+
+@pytest.mark.ml_guard
+def test_non_eval_modules_never_reference_blind_test_strata_key() -> None:
+    """AST-аудит: ни один модуль, кроме prepare_step2_qgis.py и run_step2_ml.py, не содержит ключ теста в исполняемом коде."""
+    allowed = {"prepare_step2_qgis.py", "run_step2_ml.py"}
+    checked_dirs = [PROJECT_ROOT / "app", PROJECT_ROOT / "router", PROJECT_ROOT / "pipeline"]
+    for d in checked_dirs:
+        for py in sorted(d.glob("*.py")):
+            if py.name in allowed:
+                continue
+            tree = ast.parse(py.read_text(encoding="utf-8"))
+            # Собираем ID узлов-docstring, чтобы проверять только строковые литералы исполняемого кода
+            docstring_ids: set[int] = set()
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    if node.body and isinstance(node.body[0], ast.Expr) and isinstance(node.body[0].value, ast.Constant):
+                        if isinstance(node.body[0].value.value, str):
+                            docstring_ids.add(id(node.body[0].value))
+
+            leaked = [
+                node.value
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and id(node) not in docstring_ids
+                and "test_cells_strata_key" in node.value
+            ]
+            assert not leaked, f"Executable reference to test_cells_strata_key in {py.name}: {leaked}"

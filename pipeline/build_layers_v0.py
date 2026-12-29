@@ -36,6 +36,7 @@ def compute_impassable(
     trail: np.ndarray,
     road: np.ndarray,
     cfg: dict,
+    esa_frac_80: np.ndarray | None = None,
 ) -> np.ndarray:
     """Построить маску жёстких барьеров (inf) строго по config/cost_config.yaml."""
     barriers = cfg["barriers"]
@@ -51,6 +52,9 @@ def compute_impassable(
         slope_override |= trail
     if barriers.get("road_overrides_slope_barrier", True):
         slope_override |= road
+
+    if barriers.get("esa_water_impassable", False) and esa_frac_80 is not None:
+        impassable |= (esa_frac_80 >= 0.5) & (~slope_override)
 
     max_slope = float(barriers.get("max_passable_slope_deg", 35.0))
     impassable |= (slope_max > max_slope) & (~slope_override)

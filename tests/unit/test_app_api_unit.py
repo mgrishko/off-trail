@@ -1,0 +1,393 @@
+"""Модульные, контрактные и security-тесты FastAPI-сервиса app/main.py на синтетическом RouterState."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+import gpxpy
+import numpy as np
+import pytest
+
+import app.main as app_main
+from tests.conftest import CFG_PATH, TINY_PNG_BYTES, make_synthetic_layers, recompute_components
+
+pytestmark = pytest.mark.unit
+
+
+# ---------------------------------------------------------------------------
+# Вспомогательные функции и RouterState lifecycle
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "minutes,expected",
+    [
+        (0.0, "0ч 00м"),
+        (5.4, "0ч 05м"),
+        (59.6, "1ч 00м"),  # перенос 60 минут в следующий час
+        (60.0, "1ч 00м"),
+        (125.4, "2ч 05м"),
+    ],
+)
+def test_fmt_hm_formatting(minutes: float, expected: str) -> None:
+    assert app_main._fmt_hm(minutes) == expected
+
+
+def test_resolve_artifacts_priority_and_missing_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    art_dir = tmp_path / "artifacts"
+    art_dir.mkdir()
+    monkeypatch.setattr(app_main, "ART_DIR", art_dir)
+    monkeypatch.delenv("LAYERS_PATH", raising=False)
+
+    st = app_main.RouterState()
+
+    # 1. Отсутствие файла -> RuntimeError при load()
+    with pytest.raises(RuntimeError, match="Layers artifact not found"):
+        st.load()
+
+    # 2. Fallback на layers_v0_6_s2only.npz
+    (art_dir / "layers_v0_6_s2only.npz").write_bytes(b"")
+    (art_dir / "manifest_v0_6_s2only.json").write_text("{}", encoding="utf-8")
+    (art_dir / "overlays_v0_6_bounds.json").write_text("{}", encoding="utf-8")
+    lp, mp, op = st.resolve_artifacts()
+    assert lp.name == "layers_v0_6_s2only.npz"
+    assert mp is not None and mp.name == "manifest_v0_6_s2only.json"
+    assert op is not None and op.name == "overlays_v0_6_bounds.json"
+
+    # 3. Приоритет layers_v1.npz + manifest.json + overlays_v1_bounds.json
+    (art_dir / "layers_v1.npz").write_bytes(b"")
+    (art_dir / "manifest.json").write_text("{}", encoding="utf-8")
+    (art_dir / "overlays_v1_bounds.json").write_text("{}", encoding="utf-8")
+    lp, mp, op = st.resolve_artifacts()
+    assert lp.name == "layers_v1.npz"
+    assert mp is not None and mp.name == "manifest.json"
+    assert op is not None and op.name == "overlays_v1_bounds.json"
+
+    # 4. Переопределение через LAYERS_PATH
+    custom = tmp_path / "custom.npz"
+    custom.write_bytes(b"")
+    monkeypatch.setenv("LAYERS_PATH", str(custom))
+    lp, _, _ = st.resolve_artifacts()
+    assert lp == custom
+
+
+def test_coordinate_roundtrip_rc_latlon(make_synthetic_app_client) -> None:
+    client, state, _, _ = make_synthetic_app_client()
+    with client:
+        for r, c in [(0, 0), (5, 12), (23, 23)]:
+            lat, lon = state.rc_to_latlon(r, c)
+            r2, c2 = state.latlon_to_rc(lat, lon)
+            assert (r2, c2) == (r, c)
+
+
+# ---------------------------------------------------------------------------
+# GET /, /health, /meta, /overlays/{filename}
+# ---------------------------------------------------------------------------
+
+
+def test_index_health_meta_and_overlay_security(make_synthetic_app_client) -> None:
+    client, _, _, art_dir = make_synthetic_app_client(version="v0.6-qa", test_evaluated=False)
+    with client:
+        # GET /
+        r_idx = client.get("/")
+        assert r_idx.status_code == 200
+        assert "leaflet" in r_idx.text.lower()
+
+        # GET /health
+        r_h = client.get("/health")
+        assert r_h.status_code == 200
+        h = r_h.json()
+        assert h == {
+            "status": "ok",
+            "data_version": "v0.6-qa",
+            "test_evaluated": False,
+            "grid": [24, 24],
+            "modes": ["tobler", "esa", "ml", "both"],
+        }
+
+        # GET /meta
+        r_m = client.get("/meta")
+        assert r_m.status_code == 200
+        m = r_m.json()
+        assert m["data_version"] == "v0.6-qa"
+        assert m["test_evaluated"] is False
+        assert m["grid"] == [24, 24]
+        assert len(m["bbox_4326"]) == 2
+        assert set(m["overlays"].keys()) == {"p_zherep", "unc_ens"}
+        assert isinstance(m["presets"], list)
+        assert "30×30" in m["disclaimer"]
+
+        # GET /overlays/{filename}: разрешённый файл
+        r_ok = client.get("/overlays/p_zherep_v0_6_3857.png")
+        assert r_ok.status_code == 200
+        assert r_ok.headers["content-type"] == "image/png"
+        assert r_ok.content == TINY_PNG_BYTES
+
+        # Запрет неразрешённых файлов и path traversal
+        (art_dir / "secret.png").write_bytes(TINY_PNG_BYTES)
+        assert client.get("/overlays/secret.png").status_code == 404
+        assert client.get("/overlays/manifest_v0_6_s2only.json").status_code == 400
+        assert client.get("/overlays/..%2Fmanifest_v0_6_s2only.json").status_code in (400, 404)
+        assert client.get("/overlays/../manifest_v0_6_s2only.json").status_code in (400, 404)
+
+        # Файл из белого списка удалён с диска -> 404
+        (art_dir / "unc_ens_v0_6_3857.png").unlink()
+        assert client.get("/overlays/unc_ens_v0_6_3857.png").status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# POST /route: режимы, флаги сегментов, граничные случаи, регрессии B1 и B5
+# ---------------------------------------------------------------------------
+
+
+def test_route_both_ml_avoids_zherep_and_matches_ui_contract(
+    make_synthetic_app_client, base_cost_config
+) -> None:
+    layers = make_synthetic_layers(h=24, w=24, cfg=base_cost_config, default_esa_class=30)
+    # Полоса плотного жерепа по центру (rows 8..15, cols 8..14)
+    layers["p_zherep"][8:16, 8:15] = 0.95
+
+    client, state, _, _ = make_synthetic_app_client(layers)
+    with client:
+        start_ll = state.rc_to_latlon(12, 2)
+        goal_ll = state.rc_to_latlon(12, 20)
+        resp = client.post("/route", json={"start": start_ll, "goal": goal_ll, "mode": "both"})
+        assert resp.status_code == 200
+        d = resp.json()
+
+        assert d["mode"] == "both"
+        assert d["reachable"] is True
+        assert d["data_version"] == "v0.6-test-synth"
+        assert len(d["snapped_start"]) == 2 and len(d["snapped_goal"]) == 2
+
+        # ML должен обойти полосу жерепа лучше ESA
+        assert d["ml"]["flags"]["zherep_p50_m"] < d["esa"]["flags"]["zherep_p50_m"]
+        assert d["comparison"]["zherep_avoided_m"] > 0
+
+        # Контракт полей для static/index.html
+        for key in ("esa", "ml"):
+            r = d[key]
+            for field in (
+                "mode", "reachable", "distance_km", "time_min", "time_str", "time_range_str",
+                "ascent_m", "descent_m", "astar_ms", "expanded_nodes", "nodes_raw_smooth",
+                "snap_start_m", "snap_goal_m", "flags", "geojson", "profile",
+            ):
+                assert field in r
+            for flg in (
+                "trail_pct", "offtrail_pct", "zherep_p50_m", "mean_p_zherep", "max_unc_ens",
+                "high_unc_m", "min_clear_obs", "low_clear_obs_px", "max_slope_deg",
+                "steep_gt25_m", "water_crossings", "touches_major_river", "touches_protected",
+            ):
+                assert flg in r["flags"]
+            assert any(f["properties"]["kind"] == "route_smooth" for f in r["geojson"]["features"])
+            for pt in r["profile"]:
+                assert {"d_km", "h_m", "on_trail", "p_zherep", "unc_ens"} <= set(pt.keys())
+
+
+def test_route_all_single_modes_and_entropic_theta(make_synthetic_app_client, base_cost_config) -> None:
+    layers = make_synthetic_layers(h=16, w=16, cfg=base_cost_config, p_zherep_val=0.3)
+    client, state, _, _ = make_synthetic_app_client(layers)
+    with client:
+        s_ll = state.rc_to_latlon(2, 2)
+        g_ll = state.rc_to_latlon(2, 13)
+
+        t_tob = client.post("/route", json={"start": s_ll, "goal": g_ll, "mode": "tobler"}).json()
+        t_esa = client.post("/route", json={"start": s_ll, "goal": g_ll, "mode": "esa"}).json()
+        t_ml0 = client.post("/route", json={"start": s_ll, "goal": g_ll, "mode": "ml", "theta_per_hour": 0.0}).json()
+        t_ml4 = client.post("/route", json={"start": s_ll, "goal": g_ll, "mode": "ml", "theta_per_hour": 4.0}).json()
+
+        assert all(x["reachable"] for x in (t_tob, t_esa, t_ml0, t_ml4))
+        assert t_ml4["time_min"] >= t_ml0["time_min"] >= t_esa["time_min"] >= t_tob["time_min"]
+        assert t_ml4["theta_per_hour"] == pytest.approx(4.0)
+
+
+def test_route_segment_kinds_and_warning_flags(make_synthetic_app_client, base_cost_config) -> None:
+    """Проверить классификацию всех типов сегментов (trail, zherep, high_unc, water, steep, offtrail) и флагов."""
+    # Узкий 1-клеточный коридор (row=3), обнесённый обрывами, чтобы маршрут прошёл через все ячейки по порядку
+    layers = make_synthetic_layers(h=7, w=14, cfg=base_cost_config)
+    layers["cliff"][:] = True
+    layers["cliff"][3, 1:13] = False
+
+    layers["trail"][3, 1:3] = True
+    layers["p_zherep"][3, 3:5] = 0.8
+    layers["unc_ens"][3, 5:7] = 0.25
+    layers["water"][3, 7:9] = True
+    layers["major_river"][3, 8] = True
+    layers["slope_max"][3, 9:11] = 29.0
+    layers["clear_obs"][3, 11] = 1.0
+    layers["protected"][3, 12] = True
+
+    client, state, _, _ = make_synthetic_app_client(layers)
+    with client:
+        resp = client.post(
+            "/route",
+            json={"start": state.rc_to_latlon(3, 1), "goal": state.rc_to_latlon(3, 12), "mode": "ml"},
+        )
+        assert resp.status_code == 200
+        d = resp.json()
+        assert d["reachable"] is True
+
+        kinds = {f["properties"]["kind"] for f in d["geojson"]["features"]}
+        assert {"route_smooth", "trail", "zherep", "high_unc", "water", "steep", "offtrail"} <= kinds
+
+        f = d["flags"]
+        assert f["zherep_p50_m"] > 0
+        assert f["high_unc_m"] > 0
+        assert f["steep_gt25_m"] > 0
+        assert f["water_crossings"] == 1
+        assert f["low_clear_obs_px"] == 1
+        assert f["touches_major_river"] is True
+        assert f["touches_protected"] is True
+
+
+def test_route_profile_downsamples_over_100_points(make_synthetic_app_client, base_cost_config) -> None:
+    layers = make_synthetic_layers(h=6, w=125, cfg=base_cost_config)
+    client, state, _, _ = make_synthetic_app_client(layers)
+    with client:
+        resp = client.post(
+            "/route",
+            json={"start": state.rc_to_latlon(3, 1), "goal": state.rc_to_latlon(3, 120), "mode": "esa"},
+        )
+        assert resp.status_code == 200
+        d = resp.json()
+        assert d["nodes_raw_smooth"][0] > 100
+        assert len(d["profile"]) <= 100
+        assert d["profile"][0]["d_km"] == 0.0
+        assert d["profile"][-1]["d_km"] > 3.0
+
+
+def test_route_start_equals_goal_edge_case(make_synthetic_app_client) -> None:
+    client, state, _, _ = make_synthetic_app_client()
+    with client:
+        pt = state.rc_to_latlon(10, 10)
+        resp = client.post("/route", json={"start": pt, "goal": pt, "mode": "ml"})
+        assert resp.status_code == 200
+        d = resp.json()
+        assert d["reachable"] is True
+        assert d["distance_km"] == 0.0
+        assert d["time_min"] == 0.0
+        assert len(d["profile"]) == 1
+
+
+def test_regression_b1_route_snap_distance_reported_in_meters_not_x30(
+    make_synthetic_app_client, base_cost_config
+) -> None:
+    """Регрессия B1: смещение привязки на 1 ячейку (30 м) должно приходить как 30.0 м, а не 900.0 м!"""
+    layers = make_synthetic_layers(h=16, w=16, cfg=base_cost_config)
+    # Одиночная ячейка обрыва в (5, 5): ближайшая проходимая на расстоянии ровно 1 пикс. = 30.0 м
+    layers["cliff"][5, 5] = True
+
+    client, state, _, _ = make_synthetic_app_client(layers)
+    with client:
+        resp = client.post(
+            "/route",
+            json={"start": state.rc_to_latlon(5, 5), "goal": state.rc_to_latlon(5, 12), "mode": "ml"},
+        )
+        assert resp.status_code == 200
+        d = resp.json()
+        assert d["reachable"] is True
+        assert d["snap_start_m"] == pytest.approx(30.0)
+        assert d["snap_goal_m"] == pytest.approx(0.0)
+
+
+def test_route_unreachable_snap_none_and_disjoint_components(
+    make_synthetic_app_client, base_cost_config
+) -> None:
+    # 1. Точка внутри огромного массива обрывов (> max_radius=20) -> snap returns None -> reachable=False
+    layers = make_synthetic_layers(h=50, w=50, cfg=base_cost_config)
+    layers["cliff"][0:25, 0:25] = True  # угол (1, 1) на расстоянии > 20 от проходимых
+    client, state, _, _ = make_synthetic_app_client(layers)
+    with client:
+        resp = client.post(
+            "/route",
+            json={"start": state.rc_to_latlon(1, 1), "goal": state.rc_to_latlon(40, 40), "mode": "ml"},
+        )
+        assert resp.status_code == 200
+        d = resp.json()
+        assert d["reachable"] is False
+        assert "слишком далеко" in d["reason"]
+
+    # 2. Прямая проверка O(1) отказа по component_id в _compute_single_route
+    layers2 = make_synthetic_layers(h=10, w=10, cfg=base_cost_config)
+    layers2["cliff"][:, 5] = True
+    recompute_components(layers2, base_cost_config)
+    client2, state2, _, _ = make_synthetic_app_client(layers2)
+    with client2:
+        res_disjoint = app_main._compute_single_route("ml", 2, 2, 2, 8, 0.0, 0.0, 0.0)
+        assert res_disjoint["reachable"] is False
+        assert "разных несвязных" in res_disjoint["reason"]
+
+
+def test_regression_b5_route_validation_out_of_bounds_and_invalid_inputs(make_synthetic_app_client) -> None:
+    """Регрессия B5: валидация диапазонов WGS84, NaN/Inf, неверного mode и out-of-bounds."""
+    client, state, _, _ = make_synthetic_app_client()
+    with client:
+        inside = state.rc_to_latlon(5, 5)
+        # Киев — за пределами сетки -> 400
+        assert client.post("/route", json={"start": [50.45, 30.52], "goal": inside, "mode": "ml"}).status_code == 400
+        assert client.post("/route", json={"start": inside, "goal": [50.45, 30.52], "mode": "ml"}).status_code == 400
+
+        # Невалидный mode / theta -> 422
+        assert client.post("/route", json={"start": inside, "goal": inside, "mode": "bad"}).status_code == 422
+        assert client.post("/route", json={"start": inside, "goal": inside, "theta_per_hour": -1.0}).status_code == 422
+        assert client.post("/route", json={"start": inside, "goal": inside, "theta_per_hour": 25.0}).status_code == 422
+
+        # Вне WGS84 -> 422
+        assert client.post("/route", json={"start": [95.0, 24.5], "goal": inside}).status_code == 422
+        assert client.post("/route", json={"start": inside, "goal": [48.1, 200.0]}).status_code == 422
+
+        # NaN в JSON (сырой body) -> 422 (не 500!)
+        r_nan = client.post(
+            "/route",
+            content='{"start": [NaN, 24.5], "goal": [48.1, 24.5]}',
+            headers={"Content-Type": "application/json"},
+        )
+        assert r_nan.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# POST /gpx
+# ---------------------------------------------------------------------------
+
+
+def test_gpx_export_2d_3d_sanitization_and_validation(make_synthetic_app_client) -> None:
+    client, _, _, _ = make_synthetic_app_client()
+    with client:
+        # 3D координаты и спецсимволы в имени
+        r3 = client.post(
+            "/gpx",
+            json={
+                "name": "Говерла / Петрос! 2026",
+                "coordinates": [[24.50, 48.16, 2061.0], [24.42, 48.17, 2020.5]],
+            },
+        )
+        assert r3.status_code == 200
+        assert "application/gpx+xml" in r3.headers["content-type"]
+        assert "attachment; filename=" in r3.headers["content-disposition"]
+
+        parsed = gpxpy.parse(r3.text)
+        pts = parsed.tracks[0].segments[0].points
+        assert len(pts) == 2
+        assert pts[0].latitude == pytest.approx(48.16)
+        assert pts[0].longitude == pytest.approx(24.50)
+        assert pts[0].elevation == pytest.approx(2061.0)
+
+        # 2D координаты и пустое после чистки имя -> fallback route.gpx
+        r2 = client.post(
+            "/gpx",
+            json={"name": "!!!   ///", "coordinates": [[24.50, 48.16], [24.51, 48.17]]},
+        )
+        assert r2.status_code == 200
+        assert 'filename="route.gpx"' in r2.headers["content-disposition"]
+        parsed2 = gpxpy.parse(r2.text)
+        assert parsed2.tracks[0].segments[0].points[0].elevation is None
+
+        # Валидация ошибок
+        assert client.post("/gpx", json={"name": "short", "coordinates": [[24.5, 48.1]]}).status_code == 422
+        assert client.post("/gpx", json={"name": "x" * 121, "coordinates": [[24.5, 48.1], [24.6, 48.2]]}).status_code == 422
+        assert client.post("/gpx", json={"name": "bad_pt", "coordinates": [[24.5], [24.6, 48.2]]}).status_code == 400
+        assert client.post("/gpx", json={"name": "bad_range", "coordinates": [[240.0, 48.1], [24.6, 48.2]]}).status_code == 400

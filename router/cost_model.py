@@ -30,6 +30,29 @@ def load_layers(path: str | Path) -> dict[str, np.ndarray]:
         return {k: data[k] for k in data.files}
 
 
+def _compute_w_esa(layers: dict[str, np.ndarray], cfg: dict) -> np.ndarray:
+    """Вычислить базовую гладкую стоимость по долям классов ESA WorldCover."""
+    dem = layers["dem"]
+    esa_frac = layers["esa_frac"].astype(np.float64)
+    esa_classes = [int(c) for c in layers["esa_classes"]]
+    esa_weights_cfg = {int(k): float(v) for k, v in cfg["esa_weights"].items()}
+    eta_min = float(cfg["tobler"]["eta_min"])
+    default_w = float(esa_weights_cfg.get(30, 1.6))
+
+    w_esa = np.zeros(dem.shape, dtype=np.float64)
+    frac_sum = np.zeros(dem.shape, dtype=np.float64)
+    for idx, code in enumerate(esa_classes):
+        w = esa_weights_cfg.get(code, default_w)
+        f = esa_frac[idx]
+        w_esa += f * w
+        frac_sum += f
+
+    # Если сумма долей чуть меньше 1.0 (краевые/смешанные эффекты), дополняем лугом по умолчанию
+    rem = np.clip(1.0 - frac_sum, 0.0, 1.0)
+    w_esa += rem * default_w
+    return np.maximum(w_esa, eta_min)
+
+
 def compute_resistance(
     layers: dict[str, np.ndarray],
     cfg: dict,
@@ -51,23 +74,8 @@ def compute_resistance(
     subalpine = layers["subalpine"].astype(np.bool_)
     p_zherep = layers["p_zherep"].astype(np.float64)
 
-    esa_weights_cfg = {int(k): float(v) for k, v in cfg["esa_weights"].items()}
     eta_min = float(cfg["tobler"]["eta_min"])
-    default_w = float(esa_weights_cfg.get(30, 1.6))
-
-    # Базовая гладкая стоимость по долям ESA WorldCover
-    w_esa = np.zeros(dem.shape, dtype=np.float64)
-    frac_sum = np.zeros(dem.shape, dtype=np.float64)
-    for idx, code in enumerate(esa_classes):
-        w = esa_weights_cfg.get(code, default_w)
-        f = esa_frac[idx]
-        w_esa += f * w
-        frac_sum += f
-
-    # Если сумма долей чуть меньше 1.0 (краевые/смешанные эффекты), дополняем лугом по умолчанию
-    rem = np.clip(1.0 - frac_sum, 0.0, 1.0)
-    w_esa += rem * default_w
-    w_esa = np.maximum(w_esa, eta_min)
+    w_esa = _compute_w_esa(layers, cfg)
 
     if mode == "tobler":
         eta = np.full(dem.shape, eta_min, dtype=np.float64)
@@ -98,6 +106,10 @@ def compute_resistance(
         slope_override |= trail
     if barriers.get("road_overrides_slope_barrier", True):
         slope_override |= road
+
+    if barriers.get("esa_water_impassable", False) and 80 in esa_classes:
+        idx_80 = esa_classes.index(80)
+        impassable |= (esa_frac[idx_80] >= 0.5) & (~slope_override)
 
     max_slope = float(barriers.get("max_passable_slope_deg", 35.0))
     impassable |= (slope_max > max_slope) & (~slope_override)
@@ -148,21 +160,12 @@ def build_graph(
     water_entry_penalty = np.where(water & (~water_override), water_penalty_s, 0.0)
 
     use_entropic = (mode == "ml") and (theta_per_hour > 0.0)
+    w_esa = None
+    apply_ml = None
+    w_zherep = float(cfg["ml_zherep"]["w_zherep"])
     if use_entropic:
         theta_s = theta_per_hour / 3600.0
-        w_zherep = float(cfg["ml_zherep"]["w_zherep"])
-        esa_frac = layers["esa_frac"].astype(np.float64)
-        esa_classes = [int(c) for c in layers["esa_classes"]]
-        esa_weights_cfg = {int(k): float(v) for k, v in cfg["esa_weights"].items()}
-        default_w = float(esa_weights_cfg.get(30, 1.6))
-        w_esa = np.zeros(dem.shape, dtype=np.float64)
-        frac_sum = np.zeros(dem.shape, dtype=np.float64)
-        for idx, code in enumerate(esa_classes):
-            f = esa_frac[idx]
-            w_esa += f * esa_weights_cfg.get(code, default_w)
-            frac_sum += f
-        w_esa += np.clip(1.0 - frac_sum, 0.0, 1.0) * default_w
-        w_esa = np.maximum(w_esa, eta_min)
+        w_esa = _compute_w_esa(layers, cfg)
 
         ml_override = np.zeros(dem.shape, dtype=np.bool_)
         if osm_cfg.get("trail_overrides_ml", True):
@@ -224,7 +227,7 @@ def build_graph(
         cost = np.where(invalid, np.inf, cost).astype(np.float32)
         edge_cost[d_idx, r0_src:r1_src, c0_src:c1_src] = cost
 
-    return {
+    result: dict[str, np.ndarray | float | bool] = {
         "edge_cost": edge_cost,
         "eta": eta.astype(np.float32),
         "impassable": impassable,
@@ -232,9 +235,15 @@ def build_graph(
         "cell_size_m": cell_size_m,
         "eta_min": eta_min,
         "theta_per_hour": theta_per_hour,
+        "use_entropic": use_entropic,
         # Небольшой запас (+1e-6) компенсирует округление float32 при хранении рёбер
         "max_speed_ms": base_speed_ms * (1.0 + 1e-6),
     }
+    if use_entropic and w_esa is not None and apply_ml is not None:
+        result["w_esa"] = w_esa.astype(np.float32)
+        result["apply_ml"] = apply_ml
+        result["w_zherep"] = w_zherep
+    return result
 
 
 def snap_to_passable(
@@ -243,8 +252,12 @@ def snap_to_passable(
     component_id: np.ndarray,
     target_comp: int | None = None,
     max_radius: int = 15,
+    cell_size_m: float = 30.0,
 ) -> tuple[int, int, float] | None:
-    """Привязать (r, c) к ближайшей проходимой ячейке целевой 4-связной компоненты."""
+    """Привязать (r, c) к ближайшей проходимой ячейке целевой 4-связной компоненты.
+
+    Возвращает (row, col, dist_m), где dist_m — евклидово расстояние привязки в метрах.
+    """
     h, w = component_id.shape
     if target_comp is None:
         counts = np.bincount(component_id.ravel())
@@ -268,4 +281,4 @@ def snap_to_passable(
     cc = cc + c0
     d2 = (rr - r) ** 2 + (cc - c) ** 2
     idx = int(np.argmin(d2))
-    return int(rr[idx]), int(cc[idx]), float(np.sqrt(d2[idx]) * 30.0)
+    return int(rr[idx]), int(cc[idx]), float(np.sqrt(d2[idx]) * float(cell_size_m))

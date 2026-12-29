@@ -17,7 +17,7 @@ def main() -> None:
     with TestClient(app) as client:
         # 1. GET /
         r_idx = client.get("/")
-        assert r_idx.status_code == 200 and "Leaflet" in r_idx.text or "leaflet" in r_idx.text.lower()
+        assert r_idx.status_code == 200 and ("leaflet" in r_idx.text.lower())
 
         # 2. GET /health
         r_h = client.get("/health")

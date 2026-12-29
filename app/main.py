@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import sys
 import time
 from contextlib import asynccontextmanager
@@ -29,10 +30,12 @@ if str(PROJECT_ROOT) not in sys.path:
 import gpxpy
 import gpxpy.gpx
 import numpy as np
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, Response
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from pyproj import Transformer
 
 from router import (
@@ -71,6 +74,23 @@ class RouteRequest(BaseModel):
     goal: tuple[float, float] = Field(..., description="[lat, lon] в WGS84")
     mode: Literal["both", "ml", "esa", "tobler"] = "both"
     theta_per_hour: float = Field(0.0, ge=0.0, le=20.0)
+
+    @field_validator("start", "goal")
+    @classmethod
+    def _validate_latlon(cls, v: tuple[float, float]) -> tuple[float, float]:
+        lat, lon = float(v[0]), float(v[1])
+        if not (math.isfinite(lat) and math.isfinite(lon)):
+            raise ValueError("Coordinates must be finite numbers")
+        if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+            raise ValueError("Coordinates out of WGS84 range (lat in [-90, 90], lon in [-180, 180])")
+        return (lat, lon)
+
+    @field_validator("theta_per_hour")
+    @classmethod
+    def _validate_theta(cls, v: float) -> float:
+        if not math.isfinite(v):
+            raise ValueError("theta_per_hour must be finite")
+        return v
 
 
 class GpxRequest(BaseModel):
@@ -160,9 +180,24 @@ class RouterState:
 
         # Прогрев Numba JIT на короткой паре внутри основной компоненты
         g_ml = self.graphs["ml"]
-        s_w = snap_to_passable(295, 469, self.layers["component_id"], self.main_comp)
-        g_w = snap_to_passable(298, 472, self.layers["component_id"], self.main_comp)
-        assert s_w and g_w
+        s_w = (
+            snap_to_passable(295, 469, self.layers["component_id"], self.main_comp, cell_size_m=self.cell_size_m)
+            if (0 <= 295 < self.h and 0 <= 469 < self.w)
+            else None
+        )
+        g_w = (
+            snap_to_passable(298, 472, self.layers["component_id"], self.main_comp, cell_size_m=self.cell_size_m)
+            if (0 <= 298 < self.h and 0 <= 472 < self.w)
+            else None
+        )
+        if s_w is None or g_w is None:
+            comp_cells = np.argwhere(self.layers["component_id"] == self.main_comp)
+            if len(comp_cells) == 0:
+                raise RuntimeError("No passable cells found in layers artifact")
+            p_start = comp_cells[0]
+            p_goal = comp_cells[min(len(comp_cells) - 1, 1)]
+            s_w = (int(p_start[0]), int(p_start[1]), 0.0)
+            g_w = (int(p_goal[0]), int(p_goal[1]), 0.0)
         astar_search(
             g_ml["edge_cost"], s_w[0], s_w[1], g_w[0], g_w[1],
             float(g_ml["cell_size_m"]), float(g_ml["eta_min"]), float(g_ml["max_speed_ms"]),
@@ -181,9 +216,12 @@ class RouterState:
 
         self.presets = []
         for p in PRESET_RC:
-            s_ll = self.rc_to_latlon(*p["start"])
-            g_ll = self.rc_to_latlon(*p["goal"])
-            self.presets.append({"id": p["id"], "label": p["label"], "start": s_ll, "goal": g_ll})
+            sr_p, sc_p = p["start"]
+            gr_p, gc_p = p["goal"]
+            if 0 <= sr_p < self.h and 0 <= sc_p < self.w and 0 <= gr_p < self.h and 0 <= gc_p < self.w:
+                s_ll = self.rc_to_latlon(sr_p, sc_p)
+                g_ll = self.rc_to_latlon(gr_p, gc_p)
+                self.presets.append({"id": p["id"], "label": p["label"], "start": s_ll, "goal": g_ll})
 
         dt_ms = (time.perf_counter() - t0) * 1000.0
         print(f"[STARTUP OK] {self.data_version} ({lp.name}), grid=({self.h}x{self.w}), test_evaluated={self.test_evaluated}, warmup={dt_ms:.0f} ms")
@@ -217,6 +255,23 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="Chornohora Off-Trail Router", version="0.6", lifespan=lifespan)
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+def _sanitize_non_finite(obj: object) -> object:
+    """Рекурсивно заменить NaN/Inf на строки, чтобы JSONResponse(allow_nan=False) не падал с 500."""
+    if isinstance(obj, float) and not math.isfinite(obj):
+        return str(obj)
+    if isinstance(obj, dict):
+        return {k: _sanitize_non_finite(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_non_finite(v) for v in obj]
+    return obj
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_exception_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    safe_detail = _sanitize_non_finite(jsonable_encoder(exc.errors()))
+    return JSONResponse(status_code=422, content={"detail": safe_detail})
 
 
 def _fmt_hm(time_min: float) -> str:
@@ -477,8 +532,8 @@ def route(req: RouteRequest) -> dict:
         raise HTTPException(status_code=400, detail="Точка B находится за пределами рабочей сетки Черногоры.")
 
     comp_id = state.layers["component_id"]
-    s_sn = snap_to_passable(sr0, sc0, comp_id, state.main_comp, max_radius=20)
-    g_sn = snap_to_passable(gr0, gc0, comp_id, state.main_comp, max_radius=20)
+    s_sn = snap_to_passable(sr0, sc0, comp_id, state.main_comp, max_radius=20, cell_size_m=state.cell_size_m)
+    g_sn = snap_to_passable(gr0, gc0, comp_id, state.main_comp, max_radius=20, cell_size_m=state.cell_size_m)
     if s_sn is None or g_sn is None:
         return {
             "mode": req.mode,
@@ -487,10 +542,10 @@ def route(req: RouteRequest) -> dict:
             "data_version": state.data_version,
         }
 
-    sr, sc, s_dist_px = s_sn
-    gr, gc, g_dist_px = g_sn
-    s_snap_m = float(s_dist_px) * state.cell_size_m
-    g_snap_m = float(g_dist_px) * state.cell_size_m
+    sr, sc, s_snap_m = s_sn
+    gr, gc, g_snap_m = g_sn
+    s_snap_m = float(s_snap_m)
+    g_snap_m = float(g_snap_m)
 
     if req.mode == "both":
         esa_res = _compute_single_route("esa", sr, sc, gr, gc, s_snap_m, g_snap_m, 0.0)
@@ -532,10 +587,14 @@ def export_gpx(req: GpxRequest) -> Response:
             raise HTTPException(status_code=400, detail="Each coordinate must be [lon, lat] or [lon, lat, ele]")
         lon, lat = float(pt[0]), float(pt[1])
         ele = float(pt[2]) if len(pt) >= 3 else None
+        if not (math.isfinite(lon) and math.isfinite(lat)) or (ele is not None and not math.isfinite(ele)):
+            raise HTTPException(status_code=400, detail="GPX coordinates must be finite numbers")
+        if not (-180.0 <= lon <= 180.0 and -90.0 <= lat <= 90.0):
+            raise HTTPException(status_code=400, detail="GPX coordinate out of WGS84 range")
         seg.points.append(gpxpy.gpx.GPXTrackPoint(latitude=lat, longitude=lon, elevation=ele))
 
     xml = gpx.to_xml()
-    safe_name = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in req.name).strip("_") or "route"
+    safe_name = re.sub(r"[^A-Za-z0-9_-]+", "_", req.name).strip("_") or "route"
     return Response(
         content=xml,
         media_type="application/gpx+xml",

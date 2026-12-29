@@ -1,0 +1,40 @@
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_functions = ["test_*"]
+addopts = "-ra --strict-markers --strict-config"
+markers = [
+    "unit: fast isolated unit tests on synthetic data (no .npz artifacts)",
+    "property: Hypothesis property-based invariant tests",
+    "ml_guard: scientific anti-leakage and SPEC_v3 compliance guards",
+    "integration: tests requiring local data/artifacts/layers_*.npz",
+    "slow: Gate G2 1000-pair Dijkstra verification and latency benchmark",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["router", "app", "pipeline"]
+omit = [
+    "pipeline/setup_qgis_*.py",
+    "pipeline/setup_variant_b_qgis.py",
+    "pipeline/build_labeling_targets.py",
+    "pipeline/train_ml_pilot.py",
+    "pipeline/pilot_signal_test.py",
+    "pipeline/render_step2_artifacts.py",
+    "pipeline/fetch_osm_gpx.py",
+    "pipeline/crop_map.py",
+    "pipeline/analyze_gpx_for_labeling.py",
+    "pipeline/inventory_gpx.py",
+    "pipeline/check_labeling.py",
+]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+precision = 1
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
+]

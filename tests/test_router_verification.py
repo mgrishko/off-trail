@@ -34,7 +34,10 @@ from router import (
 CFG_PATH = PROJECT_ROOT / "config" / "cost_config.yaml"
 LAYERS_PATH = PROJECT_ROOT / "data" / "artifacts" / "layers_v0_esa.npz"
 VIZ_OUT_PATH = Path(
-    "/Users/mgrishko/.gemini/antigravity/brain/7f48da61-77cc-42e3-b5fa-181389a1a9d4/scratch/route_viz_data.json"
+    os.environ.get(
+        "ROUTE_VIZ_OUT",
+        str(PROJECT_ROOT / "experiments" / "step3_router_g2" / "route_viz_data.json"),
+    )
 )
 
 MAIN_PEAKS = [
