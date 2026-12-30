@@ -4,7 +4,7 @@
 
 Probabilistic off-trail hiking route planning for the subalpine belt of the **Chornohora mountain range (Ukrainian Carpathians)**. The system refines ESA WorldCover with a calibrated Sentinel-2 + CatBoost probability map of dense dwarf pine (*Pinus mugo*, locally *zherep*), computes topologically safe optimal routes via a Numba-accelerated $A^*$ engine, and exposes side-by-side **ESA vs ML** route comparison in a lightweight FastAPI + Leaflet web app.
 
-> **Project status:** `v0.6-s2only-preview` (Gate G2 routing verification passed; the blind Gold Standard Test of 150 cells remains strictly sealed — `test_evaluated: false`). Full technical specification: [`docs/SPEC_v3.md`](docs/SPEC_v3.md).
+> **Project status:** `v0.6-s2only-preview` (Gate G2 routing verification passed; the blind Gold Standard Test of 150 cells remains strictly sealed — `test_evaluated: false`). Full technical specification: [`docs/SPEC_v3.md`](docs/SPEC_v3.md) ([Русский](docs/SPEC_v3.ru.md)).
 
 ---
 
@@ -69,7 +69,7 @@ Verified against `scipy.sparse.csgraph.dijkstra` on `layers_v0_6_s2only.npz` (fu
 ```text
 .
 ├── config/cost_config.yaml           # Traversal weights, barriers, smoothing & UI thresholds
-├── docs/SPEC_v3.md                   # Single Source of Truth specification (Russian)
+├── docs/SPEC_v3.md                   # Single Source of Truth specification (English; RU: docs/SPEC_v3.ru.md)
 ├── pipeline/                         # Offline GEE, OSM, QGIS prep, ML training & artifact rendering
 │   ├── export_gee.py                 # Aligned GEE export (crsTransform, UTM 35N)
 │   ├── parse_osm_pbf.py              # OSM PBF extraction into GeoPackages

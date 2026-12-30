@@ -14,8 +14,12 @@ QGIS_DIR = PROJECT_ROOT / "data" / "qgis"
 PROC_DIR.mkdir(parents=True, exist_ok=True)
 QGIS_DIR.mkdir(parents=True, exist_ok=True)
 
-COL_OFFSET = 200  # Отрезаем пустую западную полосу (E < 300000, зона UTM 34N)
-BUFFER_PX = 5     # 5 * 30 м = 150 м буфер вокруг train-блоков и мин. шаг между тест-точками
+# Crop empty western strip (E < 300000, UTM zone 34N)
+# [RU] Отрезаем пустую западную полосу (E < 300000, зона UTM 34N)
+COL_OFFSET = 200
+# 5 * 30 m = 150 m buffer around train blocks and min spacing between test points
+# [RU] 5 * 30 м = 150 м буфер вокруг train-блоков и мин. шаг между тест-точками
+BUFFER_PX = 5
 
 RAW_FILES = {
     "s2": RAW_DIR / "chornohora_s2_30m.tif",
@@ -34,14 +38,14 @@ def cleanup_legacy_files() -> None:
     for path in legacy:
         if path.exists():
             path.unlink()
-            print(f"[CLEANUP] Удалён устаревший файл: {path.name}")
+            print(f"[CLEANUP] Removed legacy file: {path.name}")
 
 
 def crop_and_validate() -> None:
     profiles = {}
     for key, src_path in RAW_FILES.items():
         if not src_path.exists():
-            raise FileNotFoundError(f"Не найден файл: {src_path}")
+            raise FileNotFoundError(f"File not found: {src_path}")
         dst_path = CLEAN_FILES[key]
 
         with rasterio.open(src_path) as src:
@@ -63,31 +67,37 @@ def crop_and_validate() -> None:
                 f"[{key.upper()}] {dst_path.name}: shape={data.shape}, "
                 f"X_MIN={transform.c:.0f}, Y_MAX={transform.f:.0f}, NaN={nan_pct:.4f}%"
             )
-            assert nan_pct == 0.0, f"Обнаружены NaN в {key} после обрезки!"
+            assert nan_pct == 0.0, f"NaN values detected in {key} after cropping!"
 
-    assert profiles["s2"] == profiles["dem"] == profiles["esa"], "Сетки обрезанных растров не совпадают!"
-    print("[OK] Все 3 растра идеально выровнены (1133x833, EPSG:32635, 0% NaN).")
+    assert profiles["s2"] == profiles["dem"] == profiles["esa"], "Cropped raster grids do not match!"
+    print("[OK] All 3 rasters are perfectly aligned (1133x833, EPSG:32635, 0% NaN).")
 
 
 def compute_terrain_derivatives(dem: np.ndarray, cellsize: float = 30.0) -> dict[str, np.ndarray]:
-    """Производные FABDEM: модуль уклона, компасный азимут (sin/cos), cos(i) и slope_max по Хорну."""
+    """Compute FABDEM derivatives: Horn slope magnitude, compass aspect (sin/cos), cos(i), and slope_max.
+
+    [RU] Производные FABDEM: модуль уклона, компасный азимут (sin/cos), cos(i) и slope_max по Хорну.
+    """
     p = np.pad(dem, 1, mode="edge")
     z1, z2, z3 = p[:-2, :-2], p[:-2, 1:-1], p[:-2, 2:]
     z4, z5, z6 = p[1:-1, :-2], p[1:-1, 1:-1], p[1:-1, 2:]
     z7, z8, z9 = p[2:, :-2], p[2:, 1:-1], p[2:, 2:]
 
-    # dz_dx > 0 при росте на восток; dz_dy > 0 при росте на юг (row растёт вниз)
+    # dz_dx > 0 when elevation rises eastward; dz_dy > 0 when rising southward (row increases downward)
+    # [RU] dz_dx > 0 при росте на восток; dz_dy > 0 при росте на юг (row растёт вниз)
     dz_dx = ((z3 + 2 * z6 + z9) - (z1 + 2 * z4 + z7)) / (8.0 * cellsize)
     dz_dy = ((z7 + 2 * z8 + z9) - (z1 + 2 * z2 + z3)) / (8.0 * cellsize)
     slope_rad = np.arctan(np.hypot(dz_dx, dz_dy))
     slope_deg = np.degrees(slope_rad)
 
-    # Компасный азимут падения склона (0=С, pi/2=В, pi=Ю, -pi/2=З)
+    # Downslope compass aspect (0=N, pi/2=E, pi=S, -pi/2=W)
+    # [RU] Компасный азимут падения склона (0=С, pi/2=В, pi=Ю, -pi/2=З)
     aspect_rad = np.arctan2(-dz_dx, dz_dy)
     aspect_sin = np.sin(aspect_rad)
     aspect_cos = np.cos(aspect_rad)
 
-    # Освещённость склона на летнее прохождение Sentinel-2 (азимут ~150°, зенит ~28°)
+    # Slope illumination for summer Sentinel-2 overpass (azimuth ~150°, zenith ~28°)
+    # [RU] Освещённость склона на летнее прохождение Sentinel-2 (азимут ~150°, зенит ~28°)
     zenith = np.radians(28.0)
     azimuth = np.radians(150.0)
     cos_i = np.clip(
@@ -97,7 +107,8 @@ def compute_terrain_derivatives(dem: np.ndarray, cellsize: float = 30.0) -> dict
         1.0,
     )
 
-    # Несглаженный максимальный уклон к 8 соседям (маска барьеров > 35° для роутера)
+    # Unsmoothed maximum local slope to 8 neighbors (barrier mask > 35° for router)
+    # [RU] Несглаженный максимальный уклон к 8 соседям (маска барьеров > 35° для роутера)
     dists = [
         cellsize * np.sqrt(2), cellsize, cellsize * np.sqrt(2),
         cellsize, cellsize,
@@ -119,7 +130,10 @@ def compute_terrain_derivatives(dem: np.ndarray, cellsize: float = 30.0) -> dict
 
 
 def run_diagnostics() -> None:
-    """Проверка осенней фенологии Sentinel-2 и целостности полигонов protected.gpkg."""
+    """Check Sentinel-2 autumn phenology and protected.gpkg polygon integrity.
+
+    [RU] Проверка осенней фенологии Sentinel-2 и целостности полигонов protected.gpkg.
+    """
     with rasterio.open(CLEAN_FILES["s2"]) as s2, \
          rasterio.open(CLEAN_FILES["dem"]) as dm, \
          rasterio.open(CLEAN_FILES["esa"]) as es:
@@ -133,24 +147,24 @@ def run_diagnostics() -> None:
 
     high_grass = (dem >= 1500.0) & (esa_grass >= 0.8)
     high_tree = (dem >= 1500.0) & (esa_tree >= 0.8)
-    print("\n=== ДИАГНОСТИКА ОСЕННЕЙ ДЕЛЬТЫ (NDVI_aut - NDVI_sum) ПРИ h >= 1500 м ===")
+    print("\n=== AUTUMN DELTA DIAGNOSTICS (NDVI_aut - NDVI_sum) AT h >= 1500 m ===")
     print(
-        f"  Полонины (ESA Grass >= 0.8): лето p50={np.median(ndvi_sum[high_grass]):.3f}, "
-        f"осень p50={np.median(ndvi_aut[high_grass]):.3f}, "
-        f"дельта={np.median((ndvi_aut - ndvi_sum)[high_grass]):+.3f}"
+        f"  Subalpine meadows (ESA Grass >= 0.8): summer p50={np.median(ndvi_sum[high_grass]):.3f}, "
+        f"autumn p50={np.median(ndvi_aut[high_grass]):.3f}, "
+        f"delta={np.median((ndvi_aut - ndvi_sum)[high_grass]):+.3f}"
     )
     print(
-        f"  Лес/жереп (ESA Tree >= 0.8): лето p50={np.median(ndvi_sum[high_tree]):.3f}, "
-        f"осень p50={np.median(ndvi_aut[high_tree]):.3f}, "
-        f"дельта={np.median((ndvi_aut - ndvi_sum)[high_tree]):+.3f}"
+        f"  Forest/dwarf pine (ESA Tree >= 0.8): summer p50={np.median(ndvi_sum[high_tree]):.3f}, "
+        f"autumn p50={np.median(ndvi_aut[high_tree]):.3f}, "
+        f"delta={np.median((ndvi_aut - ndvi_sum)[high_tree]):+.3f}"
     )
-    print(f"  Доля пикселей с NDVI_aut == 1.0: {(ndvi_aut >= 0.9999).mean() * 100:.4f}%")
+    print(f"  Share of pixels with NDVI_aut == 1.0: {(ndvi_aut >= 0.9999).mean() * 100:.4f}%")
 
     prot_path = RAW_DIR / "osm" / "protected.gpkg"
     if prot_path.exists():
         prot = gpd.read_file(prot_path)
         polys = prot[prot.geometry.geom_type.isin(["Polygon", "MultiPolygon"])]
-        print(f"=== ДИАГНОСТИКА PROTECTED.GPKG: полигонов={len(polys)}, площадь={polys.area.sum() / 1e6:.1f} км² ===\n")
+        print(f"=== PROTECTED.GPKG DIAGNOSTICS: polygons={len(polys)}, area={polys.area.sum() / 1e6:.1f} km² ===\n")
 
 
 def build_qgis_layers(derivs: dict[str, np.ndarray], seed: int = 42) -> None:
@@ -166,7 +180,7 @@ def build_qgis_layers(derivs: dict[str, np.ndarray], seed: int = 42) -> None:
         esa_tree = src.read(es_desc.index("esa_frac_10") + 1)
 
     subalpine = dem >= 1200.0
-    block_size_px = 67  # ~2010 м (блок 2x2 км)
+    block_size_px = 67  # ~2010 m (2x2 km block) | [RU] ~2010 м (блок 2x2 км)
 
     blocks = []
     block_id = 0
@@ -191,7 +205,8 @@ def build_qgis_layers(derivs: dict[str, np.ndarray], seed: int = 42) -> None:
             })
             block_id += 1
 
-    # Стратифицированное деление блоков по макросклону и высоте на Train (75%) и Test (25%)
+    # Stratified split of blocks by macroslope and elevation into Train (75%) and Test (25%)
+    # [RU] Стратифицированное деление блоков по макросклону и высоте на Train (75%) и Test (25%)
     blocks_gdf = gpd.GeoDataFrame(blocks, crs=crs)
     blocks_gdf = blocks_gdf.sort_values(["macroslope", "mean_elev"]).reset_index(drop=True)
     splits = np.array(["train"] * len(blocks_gdf), dtype=object)
@@ -204,7 +219,8 @@ def build_qgis_layers(derivs: dict[str, np.ndarray], seed: int = 42) -> None:
     blocks_gdf["split"] = splits
     blocks_gdf.to_file(QGIS_DIR / "spatial_blocks_2km.gpkg", driver="GPKG")
 
-    # Маски train-блоков и test-блоков
+    # Train and test block masks
+    # [RU] Маски train-блоков и test-блоков
     train_blocks_mask = np.zeros_like(subalpine, dtype=bool)
     test_blocks_mask = np.zeros_like(subalpine, dtype=bool)
     for _, b in blocks_gdf.iterrows():
@@ -215,8 +231,9 @@ def build_qgis_layers(derivs: dict[str, np.ndarray], seed: int = 42) -> None:
 
     train_subalpine = train_blocks_mask & subalpine
 
-    # Сетка 30x30 м только внутри train-блоков (для контроля размера полигонов в QGIS)
-    print("Генерация 30-метровой сетки train-блоков...")
+    # 30x30 m grid strictly inside train blocks (to check polygon sizes in QGIS)
+    # [RU] Сетка 30x30 м только внутри train-блоков (для контроля размера полигонов в QGIS)
+    print("Generating 30 m grid for train blocks...")
     tr_r, tr_c = np.where(train_subalpine)
     xs = transform.c + tr_c * transform.a
     ys = transform.f + tr_r * transform.e
@@ -225,12 +242,14 @@ def build_qgis_layers(derivs: dict[str, np.ndarray], seed: int = 42) -> None:
         QGIS_DIR / "grid_30m_train.gpkg", driver="GPKG"
     )
 
-    # Буфер 150 м (5 пикселей) вокруг всех train-блоков — защита от пространственной утечки
+    # 150 m (5-pixel) buffer around all train blocks to prevent spatial leakage
+    # [RU] Буфер 150 м (5 пикселей) вокруг всех train-блоков — защита от пространственной утечки
     struct_size = 2 * BUFFER_PX + 1
     train_buffer = binary_dilation(train_blocks_mask, structure=np.ones((struct_size, struct_size), dtype=bool))
     safe_test_mask = test_blocks_mask & subalpine & (~train_buffer)
 
-    # 3 взаимоисключающие и полные страты (без участия Sentinel-2)
+    # 3 mutually exclusive and exhaustive strata (without using Sentinel-2)
+    # [RU] 3 взаимоисключающие и полные страты (без участия Sentinel-2)
     strata_defs = [
         ("high_tree_1500", (dem >= 1500.0) & (esa_tree >= 0.3), 80),
         ("high_open_1500", (dem >= 1500.0) & (esa_tree < 0.3), 40),
@@ -238,11 +257,13 @@ def build_qgis_layers(derivs: dict[str, np.ndarray], seed: int = 42) -> None:
     ]
     assert sum((safe_test_mask & cond).sum() for _, cond, _ in strata_defs) == safe_test_mask.sum()
 
-    min_dist_sq = BUFFER_PX ** 2  # >= 150 м между любыми двумя тестовыми ячейками
+    # Minimum 150 m spacing between any two test cells
+    # [RU] >= 150 м между любыми двумя тестовыми ячейками
+    min_dist_sq = BUFFER_PX ** 2
     chosen_coords: list[tuple[int, int]] = []
     records = []
 
-    print("=== СБОРКА ТЕСТОВОЙ ВЫБОРКИ (буфер 150 м от train + шаг >= 150 м) ===")
+    print("=== BUILDING TEST SAMPLE (150 m buffer from train + spacing >= 150 m) ===")
     for st_name, cond, target_n in strata_defs:
         st_safe_mask = safe_test_mask & cond
         n_safe = int(st_safe_mask.sum())
@@ -261,19 +282,21 @@ def build_qgis_layers(derivs: dict[str, np.ndarray], seed: int = 42) -> None:
                     break
 
         if len(selected) < target_n:
-            print(f"  [WARN] Страта {st_name}: удалось набрать только {len(selected)} из {target_n}!")
+            print(f"  [WARN] Stratum {st_name}: only {len(selected)} of {target_n} cells sampled!")
 
-        # Вес по Olofsson et al. (2014) для несмещённой оценки по всему субальпийскому домену
+        # Olofsson et al. (2014) weight for unbiased estimation across the subalpine domain
+        # [RU] Вес по Olofsson et al. (2014) для несмещённой оценки по всему субальпийскому домену
         weight_domain = n_subalpine_domain / len(selected)
         weight_safe_test = n_safe / len(selected)
         print(
-            f"  Страта {st_name:16s}: безоп. тест={n_safe:5d}, вся субальпика={n_subalpine_domain:6d}, "
-            f"выбрано={len(selected):2d}, вес_домена={weight_domain:.1f}"
+            f"  Stratum {st_name:16s}: safe_test={n_safe:5d}, full_subalpine={n_subalpine_domain:6d}, "
+            f"selected={len(selected):2d}, domain_weight={weight_domain:.1f}"
         )
         for r, c in selected:
             records.append((r, c, st_name, n_safe, n_subalpine_domain, float(weight_domain), float(weight_safe_test)))
 
-    # Перемешиваем ВСЕ 150 записей ДО присвоения pt_id (гарантия полной слепоты в QGIS)
+    # Shuffle ALL 150 records before assigning pt_id (guarantees blind labeling in QGIS)
+    # [RU] Перемешиваем ВСЕ 150 записей ДО присвоения pt_id (гарантия полной слепоты в QGIS)
     perm = rng.permutation(len(records))
     blind_cells, key_rows, sub_pts = [], [], []
 
@@ -284,9 +307,9 @@ def build_qgis_layers(derivs: dict[str, np.ndarray], seed: int = 42) -> None:
 
         blind_cells.append({
             "pt_id": int(new_pt_id),
-            "zherep_hits_0_to_9": -1,  # Заполнять вслепую в QGIS (0..9)
+            "zherep_hits_0_to_9": -1,  # Fill blindly in QGIS (0..9) | [RU] Заполнять вслепую в QGIS (0..9)
             "subtype_note": "",        # pinus_mugo / alnus / spruce / meadow / mixed
-            "imagery_source": "",      # напр. Google_2024 или Esri
+            "imagery_source": "",      # e.g. Google_2024 or Esri | [RU] напр. Google_2024 или Esri
             "geometry": box(xl, yb, xr, yt),
         })
         key_rows.append({
@@ -307,8 +330,8 @@ def build_qgis_layers(derivs: dict[str, np.ndarray], seed: int = 42) -> None:
     pd.DataFrame(key_rows).to_csv(QGIS_DIR / "test_cells_strata_key.csv", index=False)
 
     print(
-        f"[OK] Блоков train={(splits == 'train').sum()}, test={(splits == 'test').sum()}. "
-        f"Сохранено {len(blind_cells)} слепых ячеек с буфером 150 м и случайными pt_id 0..{len(blind_cells) - 1}."
+        f"[OK] Blocks train={(splits == 'train').sum()}, test={(splits == 'test').sum()}. "
+        f"Saved {len(blind_cells)} blind cells with 150 m buffer and randomized pt_id 0..{len(blind_cells) - 1}."
     )
 
 
@@ -318,6 +341,6 @@ if __name__ == "__main__":
     with rasterio.open(CLEAN_FILES["dem"]) as src:
         derivs = compute_terrain_derivatives(src.read(1))
         np.savez_compressed(PROC_DIR / "fabdem_derivatives.npz", **derivs)
-    print(f"[OK] Производные рельефа сохранены в {PROC_DIR / 'fabdem_derivatives.npz'}")
+    print(f"[OK] Terrain derivatives saved to {PROC_DIR / 'fabdem_derivatives.npz'}")
     run_diagnostics()
     build_qgis_layers(derivs)

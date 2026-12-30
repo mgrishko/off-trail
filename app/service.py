@@ -1,4 +1,7 @@
-"""Бизнес-логика сервиса маршрутизации: артефакты, RoutingService, GeoJSON/профиль и GPX-экспорт."""
+"""Routing service business logic: artifacts, RoutingService, GeoJSON/profile, and GPX export.
+
+[RU] Бизнес-логика сервиса маршрутизации: артефакты, RoutingService, GeoJSON/профиль и GPX-экспорт.
+"""
 
 from __future__ import annotations
 
@@ -40,15 +43,24 @@ logger = logging.getLogger(__name__)
 
 
 class InvalidOverlayFilenameError(ValueError):
-    """Некорректное имя файла PNG-оверлея (например, path traversal или неверное расширение)."""
+    """Invalid PNG overlay filename (e.g., path traversal or unsupported extension).
+
+    [RU] Некорректное имя файла PNG-оверлея (например, path traversal или неверное расширение).
+    """
 
 
 class OverlayNotFoundError(FileNotFoundError):
-    """Оверлей отсутствует в белом списке или на диске."""
+    """Overlay is absent from the allowlist or missing on disk.
+
+    [RU] Оверлей отсутствует в белом списке или на диске.
+    """
 
 
 class InvalidGpxCoordinateError(ValueError):
-    """Некорректные координаты в запросе экспорта GPX."""
+    """Invalid coordinates in a GPX export request.
+
+    [RU] Некорректные координаты в запросе экспорта GPX.
+    """
 
 
 def _first_existing(candidates: list[Path]) -> Path | None:
@@ -59,7 +71,13 @@ def _first_existing(candidates: list[Path]) -> Path | None:
 
 
 def resolve_artifacts(settings: AppSettings) -> tuple[Path, Path | None, Path | None]:
-    """Разрешить пути (layers_npz, manifest_json, overlays_bounds_json).
+    """Resolve (layers_npz, manifest_json, overlays_bounds_json) artifact paths.
+
+    When LAYERS_PATH is explicitly set, matches only the corresponding manifest/overlays
+    (never substitutes an unrelated manifest_v0_6_s2only.json for a custom artifact).
+
+    [RU]
+    Разрешить пути (layers_npz, manifest_json, overlays_bounds_json).
 
     При явном LAYERS_PATH подбирает только соответствующий манифест/оверлеи (никогда не подменяет
     чужой manifest_v0_6_s2only.json на произвольный пользовательский артефакт).
@@ -105,7 +123,10 @@ def resolve_artifacts(settings: AppSettings) -> tuple[Path, Path | None, Path | 
 
 
 class RoutingService:
-    """Сервисный слой над RoutingEngine для FastAPI (без глобального состояния)."""
+    """Stateless FastAPI service layer over RoutingEngine (no global state).
+
+    [RU] Сервисный слой над RoutingEngine для FastAPI (без глобального состояния).
+    """
 
     def __init__(
         self,
@@ -129,7 +150,10 @@ class RoutingService:
 
     @classmethod
     def from_settings(cls, settings: AppSettings, *, warmup_jit: bool = True) -> RoutingService:
-        """Загрузить артефакты, инициализировать RoutingEngine и прогреть Numba JIT."""
+        """Load raster artifacts, initialize RoutingEngine, and warm up Numba JIT.
+
+        [RU] Загрузить артефакты, инициализировать RoutingEngine и прогреть Numba JIT.
+        """
         t0 = time.perf_counter()
         lp, mp, op = resolve_artifacts(settings)
         if not lp.exists():
@@ -240,7 +264,10 @@ class RoutingService:
         )
 
     def resolve_overlay_path(self, filename: str) -> Path:
-        """Проверить имя оверлея по белому списку и вернуть путь на диске."""
+        """Validate an overlay filename against the allowlist and return its disk path.
+
+        [RU] Проверить имя оверлея по белому списку и вернуть путь на диске.
+        """
         if Path(filename).name != filename or not filename.endswith(".png"):
             raise InvalidOverlayFilenameError("Invalid overlay filename")
         allowed = {ov.file for ov in self.overlays.values()}
@@ -262,7 +289,10 @@ class RoutingService:
         g_snap_m: float,
         theta_per_hour: float = 0.0,
     ) -> SingleRouteResponse | UnreachableRouteResponse:
-        """Построить одиночный маршрут между уже привязанными пикселями и собрать GeoJSON/профиль/флаги."""
+        """Compute a single route between pre-snapped pixels and build GeoJSON, profile, and flags.
+
+        [RU] Построить одиночный маршрут между уже привязанными пикселями и собрать GeoJSON/профиль/флаги.
+        """
         routing_mode = parse_routing_mode(mode)
         mode_lit: Literal["tobler", "esa", "ml"] = routing_mode.value  # type: ignore[assignment]
         plan = self.engine.plan_rc(
@@ -277,7 +307,7 @@ class RoutingService:
             return UnreachableRouteResponse(
                 mode=mode_lit,
                 reachable=False,
-                reason=plan.reason or "Путь не найден.",
+                reason=plan.reason or "Path not found.",
                 snap_start_m=round(float(s_snap_m), 1),
                 snap_goal_m=round(float(g_snap_m), 1),
                 data_version=self.data_version,
@@ -301,7 +331,8 @@ class RoutingService:
             zherep_threshold=0.5,
         )
 
-        # Объединяем подряд идущие рёбра одного типа риска в GeoJSON-сегменты
+        # Merge consecutive edges with the same risk class into GeoJSON segments.
+        # [RU] Объединяем подряд идущие рёбра одного типа риска в GeoJSON-сегменты.
         raw_lonlat = [self.rc_to_lonlat(int(r), int(c)) for r, c in zip(r_arr, c_arr)]
         seg_features: list[GeoJsonFeature] = []
         cur_kind: str | None = None
@@ -337,14 +368,16 @@ class RoutingService:
             lon, lat = self.rc_to_lonlat(int(r), int(c))
             smooth_coords_3d.append([round(lon, 6), round(lat, 6), round(float(dem[int(r), int(c)]), 1)])
 
-        # Эффективные ML-массивы только вдоль точек маршрута (без аллокации полной матрицы)
+        # Compute effective ML arrays along route points only (without allocating full grids).
+        # [RU] Эффективные ML-массивы только вдоль точек маршрута (без аллокации полной матрицы).
         trail_road_pts = layers.trail[r_arr, c_arr].astype(np.bool_) | layers.road[r_arr, c_arr].astype(np.bool_)
         eff_mask_pts = layers.subalpine[r_arr, c_arr].astype(np.bool_) & (~trail_road_pts)
         eff_p_pts = np.where(eff_mask_pts, layers.p_zherep[r_arr, c_arr], 0.0)
         eff_u_pts = np.where(eff_mask_pts, layers.unc_ens[r_arr, c_arr], 0.0)
         raw_clear = layers.clear_obs[r_arr, c_arr]
 
-        # Компактный профиль высот (<= 100 точек)
+        # Compact elevation profile (<= 100 points).
+        # [RU] Компактный профиль высот (<= 100 точек).
         n_raw = len(r_arr)
         idx_prof = (
             np.arange(n_raw)
@@ -412,13 +445,16 @@ class RoutingService:
         )
 
     def compute_route(self, req: RouteRequest) -> RouteResponse:
-        """Обработать запрос POST /route (режимы both / ml / esa / tobler)."""
+        """Handle a POST /route request (modes: both / ml / esa / tobler).
+
+        [RU] Обработать запрос POST /route (режимы both / ml / esa / tobler).
+        """
         sr0, sc0 = self.latlon_to_rc(req.start[0], req.start[1])
         gr0, gc0 = self.latlon_to_rc(req.goal[0], req.goal[1])
         if not self.engine.mapper.in_bounds(sr0, sc0):
-            raise OutOfGridError("Точка A находится за пределами рабочей сетки Черногоры.")
+            raise OutOfGridError("Point A is outside the Chornohora working grid.")
         if not self.engine.mapper.in_bounds(gr0, gc0):
-            raise OutOfGridError("Точка B находится за пределами рабочей сетки Черногоры.")
+            raise OutOfGridError("Point B is outside the Chornohora working grid.")
 
         s_sn = self.engine.snap_point(sr0, sc0, max_radius=self.settings.snap_max_radius)
         g_sn = self.engine.snap_point(gr0, gc0, max_radius=self.settings.snap_max_radius)
@@ -427,8 +463,8 @@ class RoutingService:
                 mode=req.mode,
                 reachable=False,
                 reason=(
-                    "Точка A или B находится слишком далеко от проходимого массива "
-                    "(рядом обрывы, озёра или склон > 35°)."
+                    "Point A or B is too far from passable terrain "
+                    "(near cliffs, lakes, or slopes > 35°)."
                 ),
                 data_version=self.data_version,
             )
@@ -466,7 +502,10 @@ class RoutingService:
 
 
 def build_gpx_export(req: GpxRequest) -> tuple[str, str]:
-    """Собрать GPX XML и безопасное имя файла из переданной последовательности координат."""
+    """Build GPX XML and a sanitized filename from the submitted coordinate sequence.
+
+    [RU] Собрать GPX XML и безопасное имя файла из переданной последовательности координат.
+    """
     gpx = gpxpy.gpx.GPX()
     gpx.name = req.name
     trk = gpxpy.gpx.GPXTrack(name=req.name)

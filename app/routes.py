@@ -1,4 +1,7 @@
-"""HTTP-роуты FastAPI с Dependency Injection (синхронные обработчики -> AnyIO threadpool)."""
+"""FastAPI HTTP routes with Dependency Injection (sync handlers -> AnyIO threadpool).
+
+[RU] HTTP-роуты FastAPI с Dependency Injection (синхронные обработчики -> AnyIO threadpool).
+"""
 
 from __future__ import annotations
 

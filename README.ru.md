@@ -4,7 +4,7 @@
 
 Вероятностная система расчёта пешеходных off-trail маршрутов для субальпийского пояса **массива Черногора (Украинские Карпаты)**. Система уточняет карту земного покрова ESA WorldCover откалиброванной вероятностной моделью плотного стланика (жереп *Pinus mugo*) по данным Sentinel-2 и CatBoost, строит топологически безопасные оптимальные маршруты с помощью ядра `Numba A*` и предоставляет интерактивное сравнение **ESA vs ML** в лёгком веб-приложении на FastAPI и Leaflet.
 
-> **Текущий статус:** `v0.6-s2only-preview` (верификация ядра маршрутизации Gate G2 пройдена; закрытый слепой `Gold Standard Test` на 150 ячеек не вскрывался — `test_evaluated: false`). Полная спецификация (Single Source of Truth): [`docs/SPEC_v3.md`](docs/SPEC_v3.md).
+> **Текущий статус:** `v0.6-s2only-preview` (верификация ядра маршрутизации Gate G2 пройдена; закрытый слепой `Gold Standard Test` на 150 ячеек не вскрывался — `test_evaluated: false`). Полная спецификация (Single Source of Truth): [`docs/SPEC_v3.md`](docs/SPEC_v3.md) ([русская версия](docs/SPEC_v3.ru.md)).
 
 ---
 
@@ -69,7 +69,7 @@
 ```text
 .
 ├── config/cost_config.yaml           # Веса проходимости, барьеры, сглаживание и пороги UI
-├── docs/SPEC_v3.md                   # Полная спецификация v3 (Single Source of Truth)
+├── docs/SPEC_v3.md                   # Полная спецификация v3 (EN; русская копия: docs/SPEC_v3.ru.md)
 ├── pipeline/                         # Офлайн GEE, OSM, QGIS-подготовка, ML и рендер оверлеев
 │   ├── export_gee.py                 # Выровненный экспорт из GEE (crsTransform, UTM 35N)
 │   ├── parse_osm_pbf.py              # Извлечение векторных слоёв OSM в GeoPackage

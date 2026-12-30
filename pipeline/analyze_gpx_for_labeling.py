@@ -1,4 +1,15 @@
-"""Анализ личных (24) и открытых OSM (>=2019) GPX-треков для разметки Шага 1 и экспорт слоёв в QGIS.
+"""Analyze personal (24) and public OSM (>=2019) GPX tracks for Step 1 labeling and export QGIS layers.
+
+Outputs in `data/raw/gpx/curated/` (gitignored):
+  - `personal_24_tracks.gpkg`         — 24 personal tracks (EPSG:32635, vehicle tails >15 km/h trimmed);
+  - `osm_public_2019plus_tracks.gpkg` — clean summer pedestrian OSM tracks (>=2019, stitched by `<url>`);
+  - `gpx_labeling_coverage.json`      — train/test block coverage summary (personal + OSM + 7 off-trail).
+
+Strict rule (SPEC_v3.md §4.1): GPX tracks are NEVER converted automatically into training labels;
+they are loaded in QGIS strictly as a read-only field reference over Google/Esri imagery.
+
+[RU]
+Анализ личных (24) и открытых OSM (>=2019) GPX-треков для разметки Шага 1 и экспорт слоёв в QGIS.
 
 Создаёт в data/raw/gpx/curated/ (в .gitignore):
   - personal_24_tracks.gpkg         — 24 личных трека (EPSG:32635, без авто-хвостов >15 км/ч);
@@ -34,7 +45,7 @@ MIN_YEAR = 2019
 SUMMER_MONTHS = {5, 6, 7, 8, 9, 10}
 MAX_GAP_S = 120.0
 MAX_STEP_M = 60.0
-MAX_PEDESTRIAN_MPS = 3.5  # 12.6 км/ч
+MAX_PEDESTRIAN_MPS = 3.5  # 12.6 km/h | [RU] 12.6 км/ч
 
 
 def parse_iso(ts: str | None) -> datetime | None:
@@ -65,7 +76,10 @@ def parse_personal_gpx(gpx_path: Path):
 
 
 def trim_vehicle_tail(xs: np.ndarray, ys: np.ndarray, ts: list[datetime]) -> tuple[np.ndarray, np.ndarray, float, float]:
-    """Обрезает хвост трека при устойчивой скорости > 15 км/ч на 10-с окне."""
+    """Trim the trailing track segment at sustained speed > 15 km/h over a 10-s window.
+
+    [RU] Обрезает хвост трека при устойчивой скорости > 15 км/ч на 10-с окне.
+    """
     step = np.hypot(np.diff(xs), np.diff(ys))
     total_km = float(step.sum() / 1000.0)
     t_sec = np.array([t.timestamp() for t in ts], dtype=np.float64)
@@ -87,7 +101,10 @@ def trim_vehicle_tail(xs: np.ndarray, ys: np.ndarray, ts: list[datetime]) -> tup
 def split_pedestrian_lines(
     xs: np.ndarray, ys: np.ndarray, ts: list[datetime]
 ) -> tuple[list[LineString], float]:
-    """Извлекает чистые пешеходные линии без пауз >120 с, скачков >60 м и авто >12.6 км/ч."""
+    """Extract clean pedestrian lines free of pauses >120 s, jumps >60 m, and vehicle speed >12.6 km/h.
+
+    [RU] Извлекает чистые пешеходные линии без пауз >120 с, скачков >60 м и авто >12.6 км/ч.
+    """
     n = len(xs)
     if n < 5:
         return [], 0.0
@@ -140,7 +157,10 @@ def split_pedestrian_lines(
 def build_osm_public_layer(
     transformer: Transformer, dem: np.ndarray, transform, bounds, test_union
 ) -> gpd.GeoDataFrame:
-    """Сшивает и экспортирует чистые летние пешеходные треки OSM (>=2019) в сетке Черногоры."""
+    """Stitch and export clean summer pedestrian OSM tracks (>=2019) inside the Chornohora grid.
+
+    [RU] Сшивает и экспортирует чистые летние пешеходные треки OSM (>=2019) в сетке Черногоры.
+    """
     rows, cols = dem.shape
     by_url: dict[str, dict] = {}
     if OSM_GPX_DIR.exists():
@@ -176,7 +196,8 @@ def build_osm_public_layer(
         if len(pts) < 10:
             continue
         pts.sort(key=lambda x: x[2].timestamp())
-        # Дедуп на стыке тайлов west/east
+        # Deduplicate points along the west/east tile seam
+        # [RU] Дедуп на стыке тайлов west/east
         dedup = [pts[0]]
         for pt in pts[1:]:
             if pt[2] != dedup[-1][2] or pt[0] != dedup[-1][0] or pt[1] != dedup[-1][1]:
@@ -224,7 +245,7 @@ def build_osm_public_layer(
     gdf = gpd.GeoDataFrame(out_rows, crs="EPSG:32635")
     out_path = CURATED_DIR / "osm_public_2019plus_tracks.gpkg"
     gdf.to_file(out_path, driver="GPKG")
-    print(f"[OK] Сохранён слой открытых OSM GPX (>=2019, лето): {out_path} ({len(gdf)} треков, {gdf['hike_km'].sum():.2f} км пешком)")
+    print(f"[OK] Saved public OSM GPX layer (>=2019, summer): {out_path} ({len(gdf)} tracks, {gdf['hike_km'].sum():.2f} km hiking)")
     return gdf
 
 
@@ -245,7 +266,8 @@ def main() -> None:
         transform = src_dem.transform
         bounds = src_dem.bounds
 
-        # 1. Личные 24 трека
+        # 1. Personal 24 GPX tracks
+        # [RU] 1. Личные 24 трека
         raw_recs = []
         for p in sorted(RAW_GPX_DIR.glob("*.gpx")):
             trk_type, pts = parse_personal_gpx(p)
@@ -283,7 +305,7 @@ def main() -> None:
             if prev_t1 is None or (r["t0"] - prev_t1).total_seconds() > 48 * 3600:
                 trip_id += 1
             r["trip_id"] = trip_id
-            r["label"] = f"#{trip_id} {r['date']} ({r['hike_km']} км)"
+            r["label"] = f"#{trip_id} {r['date']} ({r['hike_km']} km)"
             prev_t1 = r["t1"]
 
         tracks_gdf = gpd.GeoDataFrame(
@@ -308,13 +330,15 @@ def main() -> None:
         )
         out_pers = CURATED_DIR / "personal_24_tracks.gpkg"
         tracks_gdf.to_file(out_pers, driver="GPKG")
-        print(f"[OK] Сохранён слой личных GPX: {out_pers} ({len(tracks_gdf)} треков, {tracks_gdf['hike_km'].sum():.2f} км пешком)")
+        print(f"[OK] Saved personal GPX layer: {out_pers} ({len(tracks_gdf)} tracks, {tracks_gdf['hike_km'].sum():.2f} km hiking)")
 
-        # 2. Открытые OSM GPX >= 2019 (лето, пешеходные, субальпика)
+        # 2. Public OSM GPX >= 2019 (summer, pedestrian, subalpine belt)
+        # [RU] 2. Открытые OSM GPX >= 2019 (лето, пешеходные, субальпика)
         osm_gdf = build_osm_public_layer(transformer, dem, transform, bounds, test_union)
 
-        # 3. Привязка 7 off-trail сегментов (>=2019) к пространственным блокам
-        print("\n=== ПРИВЯЗКА 7 OFF-TRAIL СЕГМЕНТОВ (>=2019) К БЛОКАМ ===")
+        # 3. Map the 7 off-trail segments (>=2019) to spatial blocks
+        # [RU] 3. Привязка 7 off-trail сегментов (>=2019) к пространственным блокам
+        print("\n=== MAPPING 7 OFF-TRAIL SEGMENTS (>=2019) TO SPATIAL BLOCKS ===")
         offtrail_summary = []
         for _, seg in offtrail_gdf.iterrows():
             hit = blocks[blocks.geometry.intersects(seg.geometry)]
@@ -332,11 +356,12 @@ def main() -> None:
                 }
             )
             print(
-                f"  {seg['seg_id']} ({seg['source']:10s}, {seg['date']}, {seg['length_m']:6.0f} м, {seg['near_peak']}) -> "
+                f"  {seg['seg_id']} ({seg['source']:10s}, {seg['date']}, {seg['length_m']:6.0f} m, {seg['near_peak']}) -> "
                 f"train_blocks={tr_ids}, test_blocks={te_ids}"
             )
 
-        # 4. Сводка покрытия 82 train-блоков: личные + открытые OSM (>=2019)
+        # 4. Coverage summary for 82 train blocks: personal + public OSM (>=2019)
+        # [RU] 4. Сводка покрытия 82 train-блоков: личные + открытые OSM (>=2019)
         summer_pers = tracks_gdf[tracks_gdf["season"] == "summer"]
         pers_union = summer_pers.geometry.union_all()
         osm_union = osm_gdf.geometry.union_all() if not osm_gdf.empty else None
@@ -357,13 +382,14 @@ def main() -> None:
             if polys.geometry.centroid.within(b.geometry).any()
         )
 
-        print("\n=== ПОКРЫТИЕ 82 TRAIN-БЛОКОВ (ЛИЧНЫЕ + ОТКРЫТЫЕ OSM >=2019) ===")
-        print(f"  Личные летние треки (22):     {len(pers_ids)} / {len(train_blocks)} train-блоков")
-        print(f"  Открытые OSM >=2019 ({len(osm_gdf)}):    {len(osm_ids)} / {len(train_blocks)} train-блоков (+{len(osm_only_ids)} новых вне личных!)")
-        print(f"  Суммарно GPX-покрытие:        {len(both_ids)} / {len(train_blocks)} train-блоков")
-        print(f"  Из них с разметкой сейчас:    {len(both_ids & labeled_ids)} | пустых с GPX: {len(both_ids - labeled_ids)}")
+        print("\n=== COVERAGE OF 82 TRAIN BLOCKS (PERSONAL + PUBLIC OSM >=2019) ===")
+        print(f"  Personal summer tracks (22):  {len(pers_ids)} / {len(train_blocks)} train blocks")
+        print(f"  Public OSM >=2019 ({len(osm_gdf)}):     {len(osm_ids)} / {len(train_blocks)} train blocks (+{len(osm_only_ids)} new beyond personal!)")
+        print(f"  Combined GPX coverage:        {len(both_ids)} / {len(train_blocks)} train blocks")
+        print(f"  Currently labeled:            {len(both_ids & labeled_ids)} | unlabeled with GPX: {len(both_ids - labeled_ids)}")
 
-        # Топ пустых train-блоков, покрытых ТОЛЬКО открытыми OSM >=2019 (где пояс 1400-1850 >= 40%)
+        # Top unlabeled train blocks covered ONLY by public OSM >=2019 (1400-1850 m belt >= 40%)
+        # [RU] Топ пустых train-блоков, покрытых ТОЛЬКО открытыми OSM >=2019 (где пояс 1400-1850 >= 40%)
         osm_only_empty = []
         for _, b in train_blocks[train_blocks["block_id"].isin(osm_only_ids - labeled_ids)].iterrows():
             geom = b.geometry
@@ -384,7 +410,7 @@ def main() -> None:
             c = geom.centroid
             dists = peaks.geometry.distance(c)
             p_i = dists.idxmin()
-            near_pk = f"{peaks.loc[p_i, 'name']} ({dists.loc[p_i]/1000:.1f} км)"
+            near_pk = f"{peaks.loc[p_i, 'name']} ({dists.loc[p_i]/1000:.1f} km)"
             osm_only_empty.append(
                 {
                     "block_id": bid,
@@ -401,12 +427,12 @@ def main() -> None:
             )
         osm_only_empty.sort(key=lambda r: (-len(r["offtrail_ids"]), -r["belt_pct"], -r["osm_gpx_km"]))
 
-        print(f"\n=== ДОП. ПУСТЫЕ TRAIN-БЛОКИ С ОТКРЫТЫМИ OSM >=2019 (пояс >=35%, не пройденные лично: {len(osm_only_empty)}) ===")
+        print(f"\n=== EXTRA UNLABELED TRAIN BLOCKS WITH PUBLIC OSM >=2019 (belt >=35%, not hiked personally: {len(osm_only_empty)}) ===")
         for r in osm_only_empty[:12]:
             ot_s = f" | off-trail={r['offtrail_ids']}" if r["offtrail_ids"] else ""
             print(
-                f"  block={r['block_id']:3d} ({r['macroslope']:5s}) | пояс 1400-1850={r['belt_pct']:4.1f}% (h={r['h_min']}..{r['h_max']}м) | "
-                f"ESA T/G={r['tree_pct']:4.1f}/{r['grass_pct']:4.1f}% | OSM GPX={r['osm_gpx_km']:5.2f} км | {r['near_peak']}{ot_s}"
+                f"  block={r['block_id']:3d} ({r['macroslope']:5s}) | belt 1400-1850={r['belt_pct']:4.1f}% (h={r['h_min']}..{r['h_max']}m) | "
+                f"ESA T/G={r['tree_pct']:4.1f}/{r['grass_pct']:4.1f}% | OSM GPX={r['osm_gpx_km']:5.2f} km | {r['near_peak']}{ot_s}"
             )
 
         summary_path = CURATED_DIR / "gpx_labeling_coverage.json"
@@ -428,7 +454,7 @@ def main() -> None:
             ),
             encoding="utf-8",
         )
-        print(f"\n[OK] Обновлённая сводка сохранена: {summary_path}")
+        print(f"\n[OK] Updated summary saved: {summary_path}")
 
 
 if __name__ == "__main__":

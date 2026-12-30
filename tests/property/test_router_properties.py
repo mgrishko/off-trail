@@ -1,4 +1,7 @@
-"""Property-based тесты (Hypothesis) математических и топологических инвариантов router/."""
+"""Property-based tests (Hypothesis) for mathematical and topological invariants of router/.
+
+[RU] Property-based тесты (Hypothesis) математических и топологических инвариантов router/.
+"""
 
 from __future__ import annotations
 
@@ -33,7 +36,8 @@ def test_property_supercover_symmetry_and_unit_measure(r0: int, c0: int, r1: int
     assert all(dt >= 0.0 for _, _, dt in fwd)
     assert fwd[0][:2] == (r0, c0) and fwd[-1][:2] == (r1, c1)
 
-    # Набор посещённых ячеек симметричен относительно направления луча
+    # The set of visited cells is symmetric with respect to ray direction.
+    # [RU] Набор посещённых ячеек симметричен относительно направления луча
     assert {(r, c) for r, c, _ in fwd} == {(r, c) for r, c, _ in rev}
 
 
@@ -80,12 +84,16 @@ def test_property_astar_matches_dijkstra_and_respects_topology(
     assert abs(cost_a - cost_d) / max(cost_d, 1e-9) <= 1e-6
     assert rows[0] == sr and cols[0] == sc and rows[-1] == gr and cols[-1] == gc
     if sr == gr and sc == gc and imp[sr, sc]:
-        # В теории графов dist(u, u) == 0 (0 рёбер); в проде start/goal всегда проходят через snap_to_passable
+        # In graph theory dist(u, u) == 0 (0 edges); in production start/goal always go
+        # through snap_to_passable.
+        # [RU] В теории графов dist(u, u) == 0 (0 рёбер); в проде start/goal всегда проходят
+        # [RU] через snap_to_passable
         assert cost_a == 0.0 and len(rows) == 1
         return
     assert not np.any(imp[rows, cols])
 
-    # Запрет диагонального срезания углов на сыром пути
+    # Enforce no diagonal corner-cutting on the raw path.
+    # [RU] Запрет диагонального срезания углов на сыром пути
     for i in range(len(rows) - 1):
         dr = int(rows[i + 1] - rows[i])
         dc = int(cols[i + 1] - cols[i])
@@ -94,7 +102,8 @@ def test_property_astar_matches_dijkstra_and_respects_topology(
             r0, c0 = int(rows[i]), int(cols[i])
             assert not imp[r0 + dr, c0] and not imp[r0, c0 + dc]
 
-    # Допустимость эвристики
+    # Heuristic admissibility.
+    # [RU] Допустимость эвристики
     h0 = (
         math.hypot(float(sr - gr), float(sc - gc))
         * float(g["cell_size_m"])
@@ -103,7 +112,8 @@ def test_property_astar_matches_dijkstra_and_respects_topology(
     )
     assert h0 <= cost_a + 1e-5
 
-    # Топологическая безопасность сглаживания и лимит роста цены <= 2%
+    # Topological safety of smoothing and <= 2% cost-increase budget.
+    # [RU] Топологическая безопасность сглаживания и лимит роста цены <= 2%
     sm_r, sm_c, sm_cost = smooth_route_supercover(rows, cols, ec, layers, g, BASE_CFG)
     assert not np.any(imp[sm_r, sm_c])
     for i in range(len(sm_r) - 1):
@@ -115,7 +125,11 @@ def test_property_astar_matches_dijkstra_and_respects_topology(
 @settings(max_examples=20, deadline=None)
 @given(seed=st.integers(min_value=0, max_value=5000))
 def test_property_cost_monotonicity_across_modes(seed: int) -> None:
-    """На любом проходимом графе с w_zherep >= w_esa >= eta_min: cost(ml, theta=2) >= cost(ml, 0) >= cost(tobler)."""
+    """Assert cost(ml, theta=2) >= cost(ml, 0) >= cost(tobler) when w_zherep >= w_esa >= eta_min.
+
+    [RU] На любом проходимом графе с w_zherep >= w_esa >= eta_min:
+    cost(ml, theta=2) >= cost(ml, 0) >= cost(tobler).
+    """
     rng = np.random.default_rng(seed)
     h, w = 8, 8
     layers = make_synthetic_layers(h=h, w=w, cfg=BASE_CFG)

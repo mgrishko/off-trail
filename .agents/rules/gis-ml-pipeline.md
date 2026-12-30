@@ -1,53 +1,55 @@
 ---
 trigger: glob
 globs: "pipeline/**/*.py, notebooks/**/*.ipynb"
-description: "Строгие правила GEE-выгрузки, выравнивания сетки EPSG:32635, признаков Sentinel-2/FABDEM, разметки, пространственной валидации, калибровки и сборки layers_vN.npz."
+description: "Strict rules for GEE export, EPSG:32635 grid alignment, Sentinel-2/FABDEM features, labeling, spatial validation, calibration, and layers_vN.npz assembly."
 ---
 
-# Правила офлайн GIS & ML пайплайна
+# Offline GIS & ML Pipeline Rules
 
-## 1. Единая координатная сетка и GEE
-* **Проекция и сетка:** `EPSG:32635` (UTM Zone 35N), шаг строго `30 x 30 м`; исходная выгрузка GEE — `1333 x 833` (`X_MIN = 294000`, `Y_MAX = 5346000`), рабочая очищенная сетка после обрезки пустой западной полосы UTM 34N (`col < 200` в `pipeline/prepare_step2_qgis.py`) — строго `1133 x 833` ячеек (`943 789` узлов; `X_MIN = 300000`, `Y_MAX = 5346000`).
-* **Выравнивание в GEE:** экспорт выполнять исключительно через явные `crs`, `crsTransform` и `dimensions` (НИКОГДА не передавать `scale` или `region` вместе с `crsTransform`). Начало сетки обязано делиться нацело на `10 м` и `30 м` (ровно `3 x 3` пикселя S2 на ячейку `30 м`).
-* **Защита от сброса проекции:** после `.median()` и `.mosaic()` обязательно вызывать `.setDefaultProjection(...)` перед `.reduceResolution(...)` или `.resample('bilinear')`.
-* **Зона UTM 35N:** фильтровать коллекцию Sentinel-2 по `MGRS_TILE`, начинающемуся с `"35"`, чтобы исключить смешивание сеток UTM 34N/35N.
+**English** | [Русский](../../docs/ru/rules/gis-ml-pipeline.ru.md)
 
-## 2. Источники данных и инженерия признаков
-* **Рельеф (`FABDEM 30m`):**
-  * Перепроецировать из `EPSG:4326` в `EPSG:32635` явным методом `bilinear`. Запрещены формулировки про «отсутствие интерполяции».
-  * Производные **для ML:** высота `h`, **модуль уклона** `|slope|` (знаковый уклон пикселя не определен!), экспозиция (`sin`, `cos` азимута), освещенность склона `cos(i)`.
-  * Производные **для роутера:** направленный уклон ребра `S_uv = (h_v - h_u) / l_uv` (вычисляется в роутере) и несглаженный максимальный уклон ячейки по Хорну `slope_max` (для маски опасности `> 35°`).
-* **Спектры (`COPERNICUS/S2_SR_HARMONIZED` + `Cloud Score+`):**
-  * Использовать строго `S2_SR_HARMONIZED` (из-за сдвига `+1000` в Processing Baseline 04.00).
-  * **Летний медианный композит (`~01.07–15.09`):** `reduceResolution(ee.Reducer.mean())` по каналам `B2, B3, B4, B5, B6, B7, B8, B8A, B11, B12` (включая red-edge) и индексам `NDVI`, `NDMI`. Индекс `NBR` исключен.
-  * **Субпиксельная текстура:** `reduceResolution(ee.Reducer.stdDev())` считать **строго по 10-метровым каналам** (`B2, B3, B4, B8`) и `NDVI`. Для 20-метровых `B11`, `B12` и `NDMI` `stdDev` **запрещен** (артефакты фазового сдвига сеток).
-  * **Осенний медианный композит (`~20.09–20.10`, до устойчивого снега, фильтр по NDSI):** `NDVI_autumn`, `NDMI_autumn` (`mean`) и фенологические дельты `dNDVI`, `dNDMI`.
-  * **Слой качества (`clear_obs`):** число чистых летних наблюдений. Использовать только как маску надежности/предупреждений, **НЕ подавать как признак ML**.
-* **Фон (`ESA WorldCover 10m`):** агрегировать в `30 м` строго как **доли классов** `esa_frac[k]` (НЕ мода), сумма по всем классам `= 1.0`.
-* **Векторные слои OSM:**
-  * Тропы (`highway=path,track,footway`) и подъездные дороги (`highway=unclassified,service,residential,tertiary`): 8-связная растеризация (перекрывают ML, штраф воды и уклон `> 35°` в модели стоимости).
-  * Реки и ручьи (`waterway=river,stream` + полигоны `natural=water` с `water=river`): маска водного штрафа (без `inf`).
-  * Стоячие озёра (`natural=water` при `water != 'river'`): жёсткий барьер `inf`.
-  * Обрывы (`natural=cliff`): растеризация `rasterio.features.rasterize(..., all_touched=True)` -> `inf`.
-  * Охраняемые территории (КБЗ, КНПП / WDPA), крупные долинные реки (`major_river`) и приграничная зона: маски предупреждений в UI.
+## 1. Unified Coordinate Grid & GEE
+* **Projection & Grid:** `EPSG:32635` (UTM Zone 35N), cell size strictly `30 x 30 m`; raw GEE export is `1333 x 833` (`X_MIN = 294000`, `Y_MAX = 5346000`), cleaned working grid after cropping the empty western UTM 34N strip (`col < 200` in `pipeline/prepare_step2_qgis.py`) is strictly `1133 x 833` cells (`943,789` nodes; `X_MIN = 300000`, `Y_MAX = 5346000`).
+* **GEE Alignment:** Export strictly via explicit `crs`, `crsTransform`, and `dimensions` (NEVER pass `scale` or `region` alongside `crsTransform`). Grid origin must be evenly divisible by `10 m` and `30 m` (exact `3 x 3` Sentinel-2 pixels per `30 m` cell).
+* **Projection-Reset Guard:** After `.median()` and `.mosaic()`, always call `.setDefaultProjection(...)` before `.reduceResolution(...)` or `.resample('bilinear')`.
+* **UTM Zone 35N:** Filter the Sentinel-2 collection by `MGRS_TILE` starting with `"35"` to prevent mixing UTM 34N/35N grids.
 
-## 3. Домен ML, разметка и защита от утечек
-* **Домен применения ML:** модель обучается и применяется строго внутри **маски субальпийского пояса** (`h >= 1200 м`); вне маски используются только базовые доли `esa_frac[k]`.
-* **Целевой класс:** плотный непроходимый субальпийский стланик (основной класс — жереп *Pinus mugo*; зеленая ольха *Alnus alnobetula* маркируется подметкой, финальное решение о включении в класс `1` или в hard negative принимается по итогам пилота Недель 1–2).
-* **Пространственное разбиение:** блоки `~2 x 2 км` внутри субальпийской маски, стратифицированные по макросклону и высоте на `Train` (`~75%`) и закрытый `Gold Standard Test` (`~25%`). Случайный попиксельный split запрещен.
-* **Train (60–80 полигонов):** площадь `>= 0.5 га`, MMU `0.09 га`, внутренний отрицательный буфер `>= 1` ячейки (`30 м`), фиксировать дату подложки, квоты по экспозициям/высотам/размерам, **лимит 25–50 пикселей на один полигон** (или вес `1/n`). Обязательны верифицированный фон ESA и *hard negatives* (полонины, черничники, можжевельник, верхняя граница ельника, тени северных склонов, осыпи, ольха при исключении).
-* **Gold Standard Test (150 ячеек `30 м`):** стратифицированно-случайный отбор строго внутри тестовых блоков (целевой баланс `>= 60–75` положительных ячеек) с сохранением весов страт (Olofsson et al., 2014). Слепая разметка по сетке `3 x 3` точки (`>= 5/9` -> класс `1`); смешанные ячейки **не удалять**, выделять в отдельную страту анализа.
-* **Контроль разметки (пилот):** слепая переразметка 20% (`~30`) контрольных точек через 1–2 недели, целевой порог — каппа Коэна `kappa >= 0.7`.
-* **Изоляция теста:** `Gold Standard Test` категорически запрещено использовать для обучения, подбора гиперпараметров, порогов `Rule-based`, калибровки и пилотного теста на нулевой сигнал. Оценка на тесте выполняется **ровно один раз** после заморозки модели.
+## 2. Data Sources & Feature Engineering
+* **Topography (`FABDEM 30m`):**
+  * Reproject from `EPSG:4326` to `EPSG:32635` explicitly via `bilinear`. Claims of "no interpolation" are forbidden.
+  * Derivatives **for ML:** elevation `h`, **Horn slope magnitude** `|slope|` (signed pixel slope is undefined!), aspect (`sin`, `cos` of azimuth), solar illumination `cos(i)`.
+  * Derivatives **for router:** directed edge slope `S_uv = (h_v - h_u) / l_uv` (computed in the router) and unsmoothed maximum local cell slope `slope_max` (for the `> 35°` hazard barrier mask).
+* **Spectral Features (`COPERNICUS/S2_SR_HARMONIZED` + `Cloud Score+`):**
+  * Strictly use `S2_SR_HARMONIZED` (due to the `+1000` offset in Processing Baseline 04.00).
+  * **Summer median composite (`~01.07–15.09`):** `reduceResolution(ee.Reducer.mean())` across `B2, B3, B4, B5, B6, B7, B8, B8A, B11, B12` (including red-edge) plus `NDVI`, `NDMI`. `NBR` is excluded.
+  * **Sub-pixel texture:** Compute `reduceResolution(ee.Reducer.stdDev())` **strictly on 10 m bands** (`B2, B3, B4, B8`) and `NDVI`. Computing `stdDev` on 20 m `B11`, `B12`, or `NDMI` is **forbidden** (grid phase-shift artifacts).
+  * **Autumn median composite (`~20.09–20.10`, prior to persistent snow, NDSI-filtered):** `NDVI_autumn`, `NDMI_autumn` (`mean`), and phenological deltas `dNDVI`, `dNDMI`.
+  * **Quality layer (`clear_obs`):** Count of cloud-free summer observations. Use ONLY as a reliability/warning mask; **NEVER pass as an ML feature**.
+* **Background (`ESA WorldCover 10m`):** Aggregate to `30 m` strictly as **class fractions** `esa_frac[k]` (NOT mode), summing to `1.0` across all classes.
+* **OSM Vector Layers:**
+  * Trails (`highway=path,track,footway`) and access roads (`highway=unclassified,service,residential,tertiary`): 8-connected rasterization (override ML, water penalty, and `slope_max > 35°` barrier in the cost model).
+  * Rivers & streams (`waterway=river,stream` + `natural=water` polygons with `water=river`): finite water-crossing penalty mask (never `inf`).
+  * Standing lakes (`natural=water` where `water != 'river'`): hard barrier `inf`.
+  * Cliffs (`natural=cliff`): `rasterio.features.rasterize(..., all_touched=True)` -> `inf`.
+  * Protected areas (Carpathian Biosphere Reserve, Carpathian National Nature Park / WDPA), major valley rivers (`major_river`), and border zone: UI warning masks.
 
-## 4. Калибровка, неопределенность и выходные артефакты
-* **Калибровка (без отдельной выборки и без сдвига априорной вероятности):**
-  * Platt Scaling (`sigmoid`; Isotonic **запрещен** из-за малого объема выборки) обучается на out-of-fold предсказаниях `GroupKFold` по пространственным блокам (учитывать `FrozenEstimator` в `scikit-learn >= 1.6`).
-  * Применять аналитическую поправку логита на сдвиг априорной вероятности (Saerens et al., 2002):
+## 3. ML Domain, Labeling & Leakage Prevention
+* **ML Application Domain:** Train and infer strictly inside the **subalpine belt mask** (`h >= 1200 m`); outside the mask, use baseline `esa_frac[k]` only.
+* **Target Class:** Dense impassable subalpine krummholz (primary class: dense dwarf pine *Pinus mugo*, locally *zherep*; green alder *Alnus alnobetula* is sub-tagged, with the final decision to include in class `1` or treat as a hard negative made from the Weeks 1–2 pilot).
+* **Spatial Split:** `~2 x 2 km` blocks inside the subalpine mask, stratified by macro-aspect and elevation into `Train` (`~75%`) and sealed `Gold Standard Test` (`~25%`). Random pixel-wise splits are forbidden.
+* **Train (60–80 polygons):** Area `>= 0.5 ha`, MMU `0.09 ha`, internal negative buffer `>= 1` cell (`30 m`), record imagery date, enforce quotas across aspect/elevation/patch size, **cap at 25–50 pixels per polygon** (or `1/n` sample weight). Must include verified ESA background and *hard negatives* (subalpine meadows, bilberry heath, juniper, upper spruce treeline, shaded north-facing slopes, scree/talus, and alder if excluded).
+* **Gold Standard Test (150 cells of `30 m`):** Stratified random sampling strictly inside test blocks (target balance `>= 60–75` positive cells) retaining stratum weights (Olofsson et al., 2014). Blind labeling on a `3 x 3` dot grid (`>= 5/9` -> class `1`); **do not discard** mixed cells — isolate them as a dedicated analysis stratum.
+* **Labeling Consistency Check (pilot):** Blind relabeling of 20% (`~30`) control points after 1–2 weeks; target threshold Cohen's kappa `kappa >= 0.7`.
+* **Test Isolation:** `Gold Standard Test` is strictly off-limits for training, hyperparameter tuning, `Rule-based` threshold selection, calibration, and the null-signal pilot test. Evaluate on the test set **exactly once** after freezing the model.
+
+## 4. Calibration, Uncertainty & Output Artifacts
+* **Calibration (no separate calibration split, no prior-shift bias):**
+  * Fit Platt Scaling (`sigmoid`; Isotonic is **forbidden** due to small sample size) on out-of-fold predictions of spatial-block `GroupKFold` (account for `FrozenEstimator` in `scikit-learn >= 1.6`).
+  * Apply analytical logit prior-shift correction (Saerens et al., 2002):
     `logit(P_real) = logit(P_train) + ln((pi_real * (1 - pi_train)) / (pi_train * (1 - pi_real)))`,
-    где `pi_real` оценивается по стратифицированным весам.
-* **Эпистемическая неопределенность:** считать через виртуальные ансамбли CatBoost (`virtual_ensembles_predict`, Malinin et al., ICLR 2021) -> слой `unc_ens`. Не использовать бинарную энтропию `H(v)` или самописный AOA/DI.
-* **Выходные артефакты в `data/artifacts/`:**
-  * `layers_vN.npz` (`~25–40 МБ`): только примитивы (`dem`, `slope_max`, `p_zherep`, `unc_ens`, `clear_obs`, `esa_frac`, маски `trail`, `water`, `cliff`, `protected`, `subalpine`, `component_id`, `affine`, `crs`). Никаких запеченных весов стоимости!
-  * `manifest.json`: версия данных, хэши исходников, параметры `crsTransform`, версия модели.
-  * Предрендеренные PNG-оверлеи `P_zherep` и `unc_ens` в `EPSG:3857` (через `gdalwarp`).
+    where `pi_real` is estimated via stratified weights.
+* **Epistemic Uncertainty:** Compute via CatBoost virtual ensembles (`virtual_ensembles_predict`, Malinin et al., ICLR 2021) -> `unc_ens` layer. Do NOT use binary entropy `H(v)` or custom AOA/DI.
+* **Output Artifacts in `data/artifacts/`:**
+  * `layers_vN.npz` (`~25–40 MB`): primitives only (`dem`, `slope_max`, `p_zherep`, `unc_ens`, `clear_obs`, `esa_frac`, masks `trail`, `water`, `cliff`, `protected`, `subalpine`, `component_id`, `affine`, `crs`). No baked cost weights!
+  * `manifest.json`: data version, input hashes, `crsTransform` parameters, model version.
+  * Pre-rendered `P_zherep` and `unc_ens` PNG overlays in `EPSG:3857` (via `gdalwarp`).

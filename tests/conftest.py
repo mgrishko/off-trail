@@ -1,4 +1,7 @@
-"""Общие фикстуры и фабрики синтетических данных для pytest."""
+"""Shared pytest fixtures and synthetic data factories.
+
+[RU] Общие фикстуры и фабрики синтетических данных для pytest.
+"""
 
 from __future__ import annotations
 
@@ -27,14 +30,18 @@ ESA_CLASSES = np.array([10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 100], dtype=np.i
 DEFAULT_AFFINE = np.array([30.0, 0.0, 300000.0, 0.0, -30.0, 5346000.0], dtype=np.float64)
 STRUCT4 = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], dtype=np.int8)
 
-# Минимальный валидный 1x1 RGBA PNG
+# Minimal valid 1x1 RGBA PNG.
+# [RU] Минимальный валидный 1x1 RGBA PNG
 TINY_PNG_BYTES = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 )
 
 
 def recompute_components(layers: dict[str, np.ndarray], cfg: dict[str, Any]) -> np.ndarray:
-    """Пересчитать 4-связные компоненты связности по текущей маске барьеров."""
+    """Recompute 4-connected components from the current barrier mask.
+
+    [RU] Пересчитать 4-связные компоненты связности по текущей маске барьеров.
+    """
     _, impassable = compute_resistance(layers, cfg, mode="esa")
     comp4, _ = label(~impassable, structure=STRUCT4)
     comp4 = comp4.astype(np.int32)
@@ -57,7 +64,10 @@ def make_synthetic_layers(
     x_min: float = 300000.0,
     y_max: float = 5346000.0,
 ) -> dict[str, np.ndarray]:
-    """Создать валидный 18-ключевой словарь растровых примитивов на синтетической сетке (H, W)."""
+    """Create a valid 18-key raster primitive dictionary on a synthetic (H, W) grid.
+
+    [RU] Создать валидный 18-ключевой словарь растровых примитивов на синтетической сетке (H, W).
+    """
     if cfg is None:
         cfg = load_config(CFG_PATH)
 
@@ -93,7 +103,10 @@ def make_synthetic_layers(
 
 
 def build_csr_graph(edge_cost: np.ndarray) -> csr_matrix:
-    """Построить CSR-граф (float64) из edge_cost (8, H, W) для эталонной SciPy Dijkstra."""
+    """Build a float64 CSR graph from edge_cost (8, H, W) for reference SciPy Dijkstra.
+
+    [RU] Построить CSR-граф (float64) из edge_cost (8, H, W) для эталонной SciPy Dijkstra.
+    """
     _, h, w = edge_cost.shape
     n_nodes = h * w
     u_list, v_list, w_list = [], [], []
@@ -121,13 +134,19 @@ def _raw_cost_config() -> dict[str, Any]:
 
 @pytest.fixture
 def base_cost_config(_raw_cost_config: dict[str, Any]) -> dict[str, Any]:
-    """Свежая копия config/cost_config.yaml для каждого теста."""
+    """Return a fresh copy of config/cost_config.yaml for each test.
+
+    [RU] Свежая копия config/cost_config.yaml для каждого теста.
+    """
     return copy.deepcopy(_raw_cost_config)
 
 
 @pytest.fixture
 def layers_factory(base_cost_config: dict[str, Any]) -> Callable[..., dict[str, np.ndarray]]:
-    """Фабрика синтетических слоёв с текущим base_cost_config."""
+    """Factory for synthetic raster layers bound to the current base_cost_config.
+
+    [RU] Фабрика синтетических слоёв с текущим base_cost_config.
+    """
     def _factory(**kwargs: Any) -> dict[str, np.ndarray]:
         kwargs.setdefault("cfg", base_cost_config)
         return make_synthetic_layers(**kwargs)
@@ -140,7 +159,11 @@ def make_synthetic_app_client(
     tmp_path: Path,
     base_cost_config: dict[str, Any],
 ):
-    """Фабрика изолированного TestClient через create_app(settings, service=...) без глобального monkeypatch."""
+    """Factory for an isolated TestClient via create_app(settings, service=...) without global monkeypatch.
+
+    [RU] Фабрика изолированного TestClient через create_app(settings, service=...)
+    без глобального monkeypatch.
+    """
     from fastapi.testclient import TestClient
 
     from app.main import create_app
@@ -214,7 +237,10 @@ def make_synthetic_app_client(
 
 @pytest.fixture(scope="session")
 def real_layers_v06() -> dict[str, np.ndarray]:
-    """Реальный артефакт layers_v0_6_s2only.npz (скипается, если файл отсутствует локально)."""
+    """Load the real layers_v0_6_s2only.npz artifact (skipped if missing locally).
+
+    [RU] Реальный артефакт layers_v0_6_s2only.npz (скипается, если файл отсутствует локально).
+    """
     if not REAL_LAYERS_V06_PATH.exists():
         pytest.skip(f"Real artifact not present: {REAL_LAYERS_V06_PATH}")
     return load_layers(REAL_LAYERS_V06_PATH)

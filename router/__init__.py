@@ -1,4 +1,10 @@
-"""Ядро маршрутизации Off-Trail (модель стоимости, Numba A*, supercover-сглаживание, фасад).
+"""Off-trail routing core (cost model, Numba A*, supercover smoothing, engine facade).
+
+Uses PEP 562 lazy imports for Numba-dependent components (astar_search, RoutingEngine)
+so the offline pipeline can import router.cost_model and schemas without Numba JIT init.
+
+[RU]
+Ядро маршрутизации Off-Trail (модель стоимости, Numba A*, supercover-сглаживание, фасад).
 
 Использует PEP 562 ленивый импорт для Numba-зависимых компонентов (astar_search, RoutingEngine),
 чтобы офлайн-пайплайн мог импортировать router.cost_model / схемы без инициализации Numba JIT.

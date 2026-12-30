@@ -1,4 +1,21 @@
-"""Черновой ML-пайплайн на текущих 40 обучающих полигонах (без доступа к слепому тесту!).
+"""Draft pilot ML pipeline on 40 training polygons (without touching the sealed Gold Standard Test!).
+
+Strictly follows SPEC_v3.md, .agents/rules/gis-ml-pipeline.md, and .agents/rules/experiments.md:
+1. Strict isolation from the sealed Gold Standard Test (test_cells_blind_150.gpkg and keys are unread).
+2. Evaluation of 5 models (ESA-proxy 20 & Tree+Shrub h>=1500, Rule-based, LogReg L2, RF, CatBoost)
+   under Spatial 5-fold StratifiedGroupKFold vs Random 5-fold StratifiedKFold.
+3. Ordered Ablation Study and Learning Curve (25% / 50% / 75% / 100% of polygons).
+4. OOF Platt Scaling (sigmoid; Isotonic excluded), 5-bin calibration table before/after (no ECE),
+   and analytical prior-shift correction (Saerens et al., 2002) with a unit check.
+5. CatBoost virtual ensembles (virtual_ensembles_predict, posterior_sampling=True) for
+   epistemic uncertainty (unc_ens).
+6. Inference over the subalpine belt mask (h >= 1200 m) and export of draft artifact
+   data/artifacts/layers_v0_5_pilot.npz (without overwriting layers_v0_esa.npz), report, and GeoTIFFs.
+
+IMPORTANT: Do NOT open p_zherep_pilot.tif / unc_ens_pilot.tif during blind labeling of test cells!
+
+[RU]
+Черновой ML-пайплайн на текущих 40 обучающих полигонах (без доступа к слепому тесту!).
 
 Выполняет строго по SPEC_v3.md, .agents/rules/gis-ml-pipeline.md и .agents/rules/experiments.md:
 1. Строгую изоляцию от Gold Standard Test (test_cells_blind_150.gpkg и ключи не читаются).
@@ -73,7 +90,8 @@ SUBALPINE_MIN_M = 1200.0
 N_SPLITS = 5
 EPS = 1e-6
 
-# 26 ML-признаков строго по SPEC_v3.md (clear_obs категорически исключён из ML!)
+# 26 ML features strictly per SPEC_v3.md (clear_obs is strictly excluded from ML!).
+# [RU] 26 ML-признаков строго по SPEC_v3.md (clear_obs категорически исключён из ML!)
 FABDEM_COLS = ["dem", "slope_deg", "aspect_sin", "aspect_cos", "cos_i"]
 S2_SUM_MEAN_COLS = [
     "B2_mean", "B3_mean", "B4_mean", "B8_mean", "NDVI_sum_mean",
@@ -84,12 +102,12 @@ S2_AUTUMN_COLS = ["NDVI_aut_mean", "NDMI_aut_mean", "dNDVI", "dNDMI"]
 ALL_ML_COLS = FABDEM_COLS + S2_SUM_MEAN_COLS + S2_STD_10M_COLS + S2_AUTUMN_COLS
 
 ABLATION_SETS: list[tuple[str, list[str]]] = [
-    ("1. Только FABDEM", FABDEM_COLS),
-    ("2. S2 лето (mean)", S2_SUM_MEAN_COLS),
-    ("3. S2 лето (mean) + FABDEM", S2_SUM_MEAN_COLS + FABDEM_COLS),
-    ("4. + 10м std", S2_SUM_MEAN_COLS + FABDEM_COLS + S2_STD_10M_COLS),
-    ("5. + S2 осень (полный)", ALL_ML_COLS),
-    ("6. Только S2 (без FABDEM)", S2_SUM_MEAN_COLS + S2_STD_10M_COLS + S2_AUTUMN_COLS),
+    ("1. FABDEM only", FABDEM_COLS),
+    ("2. S2 summer (mean)", S2_SUM_MEAN_COLS),
+    ("3. S2 summer (mean) + FABDEM", S2_SUM_MEAN_COLS + FABDEM_COLS),
+    ("4. + 10m std", S2_SUM_MEAN_COLS + FABDEM_COLS + S2_STD_10M_COLS),
+    ("5. + S2 autumn (full)", ALL_ML_COLS),
+    ("6. S2 only (no FABDEM)", S2_SUM_MEAN_COLS + S2_STD_10M_COLS + S2_AUTUMN_COLS),
 ]
 
 RULE_H_MIN = (1450.0, 1500.0, 1550.0)
@@ -111,7 +129,10 @@ def read_fids(gpkg_path: Path) -> list[int]:
 
 
 def apply_saerens_prior_shift(probs: np.ndarray, pi_train: float, pi_real: float) -> np.ndarray:
-    """Аналитическая поправка логита на сдвиг априорной вероятности (Saerens et al., 2002)."""
+    """Apply analytical logit prior-shift correction (Saerens et al., 2002).
+
+    [RU] Аналитическая поправка логита на сдвиг априорной вероятности (Saerens et al., 2002).
+    """
     p = np.clip(np.asarray(probs, dtype=np.float64), EPS, 1.0 - EPS)
     pi_tr = float(np.clip(pi_train, EPS, 1.0 - EPS))
     pi_rl = float(np.clip(pi_real, EPS, 1.0 - EPS))
@@ -179,7 +200,8 @@ def extract_train_dataset(
     test_blocks = blocks[blocks["split"] == "test"]
     test_union = unary_union(test_blocks.geometry)
 
-    # Жёсткая защита: ни один обучающий полигон не касается красных test-блоков
+    # Strict safeguard: no training polygon touches red test blocks.
+    # [RU] Жёсткая защита: ни один обучающий полигон не касается красных test-блоков
     leaking = [int(r["fid"]) for _, r in polys.iterrows() if r.geometry.intersects(test_union)]
     assert not leaking, f"LEAKAGE DETECTED! Polygons intersect test blocks: fids={leaking}"
 
@@ -293,7 +315,10 @@ def fit_predict_catboost_fold(
     spatial: bool,
     seed: int = SEED,
 ) -> tuple[np.ndarray, int]:
-    """Обучает CatBoost с внутренним spatial early stopping и возвращает raw margin + best_iter."""
+    """Train CatBoost with internal spatial early stopping and return raw margins and best_iter.
+
+    [RU] Обучает CatBoost с внутренним spatial early stopping и возвращает raw margin + best_iter.
+    """
     model = cb.CatBoostClassifier(
         iterations=600,
         learning_rate=0.05,
@@ -407,7 +432,7 @@ def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     ART_DIR.mkdir(parents=True, exist_ok=True)
 
-    print("=== ЧЕРНОВОЙ ML-ПАЙПЛАЙН НА ТЕКУЩИХ 40 ПОЛИГОНАХ (БЕЗ ЗАКРЫТОГО ТЕСТА) ===")
+    print("=== DRAFT ML PIPELINE ON CURRENT 40 POLYGONS (SEALED TEST UNTOUCHED) ===")
     polys = gpd.read_file(PILOT_GPKG)
     fids = read_fids(PILOT_GPKG)
     polys["fid"] = fids if len(fids) == len(polys) else np.arange(1, len(polys) + 1)
@@ -423,19 +448,20 @@ def main() -> None:
     X_all = df[ALL_ML_COLS].to_numpy(dtype=np.float32)
 
     print(
-        f"Полигонов загружено: {len(polys)} | использовано: {df['fid'].nunique()} "
-        f"(отфильтровано: {dropped}) | блоков: {df['block_id'].nunique()} "
+        f"Polygons loaded: {len(polys)} | used: {df['fid'].nunique()} "
+        f"(filtered out: {dropped}) | blocks: {df['block_id'].nunique()} "
         f"(pos={df.loc[y==1, 'block_id'].nunique()}, neg={df.loc[y==0, 'block_id'].nunique()})"
     )
-    print(f"Пикселей: {len(df)} | pos={int(y.sum())} ({y.mean():.1%}), neg={int((y==0).sum())}")
-    print(f"Подтипы: {df.groupby('subtype')['fid'].nunique().to_dict()} (по полигонам)")
-    print(f"[OK] Нулевая утечка: test_cells_blind_150 и ключи не читались; пересечений с test-блоками = 0.")
+    print(f"Pixels: {len(df)} | pos={int(y.sum())} ({y.mean():.1%}), neg={int((y==0).sum())}")
+    print(f"Subtypes: {df.groupby('subtype')['fid'].nunique().to_dict()} (by polygon)")
+    print(f"[OK] Zero leakage: test_cells_blind_150 and keys were not read; test-block intersections = 0.")
 
-    # --- 1. Подбор CatBoost (depth in {4,6}, l2_leaf_reg in {3,10}) по Spatial OOF ---
+    # --- 1. CatBoost tuning (depth in {4,6}, l2_leaf_reg in {3,10}) via Spatial OOF ---
+    # [RU] --- 1. Подбор CatBoost (depth in {4,6}, l2_leaf_reg in {3,10}) по Spatial OOF ---
     sp_splits = make_splits(X_all, y, groups, spatial=True, n_splits=N_SPLITS)
     rnd_splits = make_splits(X_all, y, groups, spatial=False, n_splits=N_SPLITS)
 
-    print(f"\n=== 1. МАЛАЯ СЕТКА CatBoost (Spatial {len(sp_splits)}-fold GroupKFold) ===")
+    print(f"\n=== 1. SMALL CatBoost GRID (Spatial {len(sp_splits)}-fold GroupKFold) ===")
     cb_grid_rows = []
     best_cfg = None
     best_key = (-1.0, -1e9)
@@ -472,10 +498,11 @@ def main() -> None:
 
     print(pd.DataFrame(cb_grid_rows).to_string(index=False))
     median_best_iter = int(np.median(best_iters))
-    print(f"Выбрано для CatBoost: {best_cfg}, median_best_iter={median_best_iter}, fold_iters={best_iters}")
+    print(f"Selected for CatBoost: {best_cfg}, median_best_iter={median_best_iter}, fold_iters={best_iters}")
 
-    # --- 2. Сравнение 5 моделей (Spatial CV vs Random CV) ---
-    print(f"\n=== 2. СРАВНЕНИЕ 5 МОДЕЛЕЙ (Spatial {len(sp_splits)}-fold vs Random {len(rnd_splits)}-fold) ===")
+    # --- 2. Comparison of 5 models (Spatial CV vs Random CV) ---
+    # [RU] --- 2. Сравнение 5 моделей (Spatial CV vs Random CV) ---
+    print(f"\n=== 2. COMPARISON OF 5 MODELS (Spatial {len(sp_splits)}-fold vs Random {len(rnd_splits)}-fold) ===")
     model_rows = []
     rule_fold_params = []
 
@@ -554,7 +581,7 @@ def main() -> None:
 
     models_df = pd.DataFrame(model_rows)
     print(models_df.to_string(index=False))
-    print(f"Медиана порогов Rule-based (Spatial folds): {np.median(rule_fold_params, axis=0).tolist()}")
+    print(f"Median Rule-based thresholds (Spatial folds): {np.median(rule_fold_params, axis=0).tolist()}")
 
     # --- 3. Ablation Study (CatBoost, Spatial CV) ---
     print("\n=== 3. ABLATION STUDY (CatBoost, Spatial GroupKFold) ===")
@@ -573,8 +600,9 @@ def main() -> None:
     ablation_df = pd.DataFrame(ablation_rows)
     print(ablation_df.to_string(index=False))
 
-    # --- 4. Learning Curve (25% / 50% / 75% / 100% полигонов) ---
-    print("\n=== 4. LEARNING CURVE (CatBoost, Spatial CV по доле полигонов) ===")
+    # --- 4. Learning Curve (25% / 50% / 75% / 100% of polygons) ---
+    # [RU] --- 4. Learning Curve (25% / 50% / 75% / 100% полигонов) ---
+    print("\n=== 4. LEARNING CURVE (CatBoost, Spatial CV by polygon fraction) ===")
     poly_meta = df.groupby("fid", as_index=False).agg(class_id=("class_id", "first"))
     pos_fids = poly_meta.loc[poly_meta["class_id"] == 1, "fid"].to_numpy()
     neg_fids = poly_meta.loc[poly_meta["class_id"] != 1, "fid"].to_numpy()
@@ -635,8 +663,9 @@ def main() -> None:
     lc_df = pd.DataFrame(lc_rows)
     print(lc_df.to_string(index=False))
 
-    # --- 5. OOF Platt Scaling (sigmoid) — таблица до/после (без ECE) ---
-    print("\n=== 5. КАЛИБРОВКА CatBoost (OOF Platt Scaling, без ECE) ===")
+    # --- 5. OOF Platt Scaling (sigmoid) — before/after table (no ECE) ---
+    # [RU] --- 5. OOF Platt Scaling (sigmoid) — таблица до/после (без ECE) ---
+    print("\n=== 5. CatBoost CALIBRATION (OOF Platt Scaling, no ECE) ===")
     p_raw = expit(best_sp_margins)
     platt = LogisticRegression(C=1e9, solver="lbfgs", max_iter=1000)
     platt.fit(best_sp_margins.reshape(-1, 1), y)
@@ -645,7 +674,8 @@ def main() -> None:
     assert platt_a > 0.0, f"Unexpected negative Platt slope: {platt_a}"
     p_cal = expit(platt_a * best_sp_margins + platt_b)
 
-    # В пилоте pi_real == pi_train (тест не открываем!)
+    # In the pilot, pi_real == pi_train (sealed Gold Standard Test stays unopened!).
+    # [RU] В пилоте pi_real == pi_train (тест не открываем!)
     pi_train = float(y.mean())
     p_cal_shifted = apply_saerens_prior_shift(p_cal, pi_train, pi_train)
     assert np.allclose(np.clip(p_cal, EPS, 1.0 - EPS), p_cal_shifted, atol=1e-12)
@@ -662,17 +692,18 @@ def main() -> None:
         "brier": round(float(brier_score_loss(y, p_cal)), 4),
         "pr_auc": round(float(average_precision_score(y, p_cal)), 4),
     }
-    print(f"Platt параметры: a={platt_a:.4f}, b={platt_b:.4f} (pi_train={pi_train:.4f})")
+    print(f"Platt parameters: a={platt_a:.4f}, b={platt_b:.4f} (pi_train={pi_train:.4f})")
     print(pd.DataFrame([cal_before, cal_after]).to_string(index=False))
 
     rel_before = reliability_bins(y, p_raw, n_bins=5)
     rel_after = reliability_bins(y, p_cal, n_bins=5)
-    print("\n5-биновая reliability-таблица (ПОСЛЕ OOF Platt):")
+    print("\n5-bin reliability table (AFTER OOF Platt):")
     print(pd.DataFrame(rel_after).to_string(index=False))
 
-    # --- 6. Финальная черновая модель CatBoost + виртуальные ансамбли (Malinin et al., 2021) ---
+    # --- 6. Final draft CatBoost model + virtual ensembles (Malinin et al., 2021) ---
+    # [RU] --- 6. Финальная черновая модель CatBoost + виртуальные ансамбли (Malinin et al., 2021) ---
     final_iters = max(median_best_iter, 200)
-    print(f"\n=== 6. ОБУЧЕНИЕ ФИНАЛЬНОЙ ЧЕРНОВОЙ МОДЕЛИ (posterior_sampling=True, iterations={final_iters}) ===")
+    print(f"\n=== 6. TRAINING FINAL DRAFT MODEL (posterior_sampling=True, iterations={final_iters}) ===")
     final_cb = cb.CatBoostClassifier(
         iterations=final_iters,
         learning_rate=0.05,
@@ -686,15 +717,17 @@ def main() -> None:
     )
     final_cb.fit(X_all, y, verbose=False)
 
-    # Топ-10 важностей признаков
+    # Top-10 feature importances.
+    # [RU] Топ-10 важностей признаков
     fi = final_cb.get_feature_importance()
     top_fi = sorted(zip(ALL_ML_COLS, fi), key=lambda x: x[1], reverse=True)[:10]
-    print("Top-10 важностей (CatBoost): " + ", ".join(f"{c}={v:.1f}" for c, v in top_fi))
+    print("Top-10 importances (CatBoost): " + ", ".join(f"{c}={v:.1f}" for c, v in top_fi))
 
-    # --- 7. Инференс на всю субальпийскую маску (h >= 1200 м) ---
+    # --- 7. Inference across the full subalpine belt mask (h >= 1200 m) ---
+    # [RU] --- 7. Инференс на всю субальпийскую маску (h >= 1200 м) ---
     subalpine = features["dem"] >= SUBALPINE_MIN_M
     n_sub = int(subalpine.sum())
-    print(f"\nИнференс виртуальных ансамблей (count=10) на субальпике: {n_sub:,} пикс. ...")
+    print(f"\nVirtual ensemble inference (count=10) over subalpine belt: {n_sub:,} px ...")
     X_grid_sub = np.column_stack([features[col][subalpine] for col in ALL_ML_COLS]).astype(np.float32)
     ve = final_cb.virtual_ensembles_predict(
         X_grid_sub, prediction_type="VirtEnsembles", virtual_ensembles_count=10
@@ -713,7 +746,8 @@ def main() -> None:
     assert float(p_zherep.min()) >= 0.0 and float(p_zherep.max()) <= 1.0
     assert float(unc_ens.min()) >= 0.0
 
-    # --- 8. Проверка карты по высотным поясам и классам ESA (выявление дыр в выборке) ---
+    # --- 8. Map sanity check by elevation belt and ESA classes (detecting sampling gaps) ---
+    # [RU] --- 8. Проверка карты по высотным поясам и классам ESA (выявление дыр в выборке) ---
     p_s = p_zherep[subalpine]
     u_s = unc_ens[subalpine]
     d_s = features["dem"][subalpine]
@@ -721,7 +755,7 @@ def main() -> None:
     g_s = features["esa_frac_30"][subalpine]
     b_s = features["esa_frac_60"][subalpine]
 
-    print("\n=== 7. SANITY CHECK ПО ВСЕЙ КАРТЕ СУБАЛЬПИКИ (40 ПОЛИГОНОВ, ЧЕРНОВИК) ===")
+    print("\n=== 7. FULL SUBALPINE MAP SANITY CHECK (40 POLYGONS, DRAFT) ===")
     map_global = {
         "subalpine_px": n_sub,
         "share_p_ge_05": round(float((p_s >= 0.5).mean()), 4),
@@ -733,7 +767,7 @@ def main() -> None:
         "clear_obs_p50": float(np.median(clear_obs[subalpine])),
     }
     print(
-        f"Субальпика ({n_sub:,} пикс.): p>=0.5 -> {map_global['share_p_ge_05']:.1%}, "
+        f"Subalpine ({n_sub:,} px): p>=0.5 -> {map_global['share_p_ge_05']:.1%}, "
         f"p>=0.8 -> {map_global['share_p_ge_08']:.1%}, mean(p)={map_global['mean_p']:.3f}, "
         f"mean(unc)={map_global['mean_unc']:.4f}, unc>=0.15 -> {map_global['share_unc_ge_015']:.1%}, "
         f"clear_obs p50={map_global['clear_obs_p50']:.0f} (min={map_global['clear_obs_min']:.0f})"
@@ -741,11 +775,11 @@ def main() -> None:
 
     elev_rows = []
     for lbl, lo, hi in [
-        ("1200-1400 м", 1200, 1400),
-        ("1400-1500 м", 1400, 1500),
-        ("1500-1650 м", 1500, 1650),
-        ("1650-1850 м", 1650, 1850),
-        (">=1850 м", 1850, 3000),
+        ("1200-1400 m", 1200, 1400),
+        ("1400-1500 m", 1400, 1500),
+        ("1500-1650 m", 1500, 1650),
+        ("1650-1850 m", 1650, 1850),
+        (">=1850 m", 1850, 3000),
     ]:
         m = (d_s >= lo) & (d_s < hi)
         if m.any():
@@ -759,7 +793,7 @@ def main() -> None:
                     "mean_unc": round(float(u_s[m].mean()), 4),
                 }
             )
-    print("\nПо высотным поясам:")
+    print("\nBy elevation belt:")
     print(pd.DataFrame(elev_rows).to_string(index=False))
 
     esa_rows = []
@@ -781,10 +815,11 @@ def main() -> None:
             )
         else:
             esa_rows.append({"stratum": lbl, "px": 0, "mean_p": None, "p>=0.5": None, "p>=0.8": None, "mean_unc": None})
-    print("\nПо классам ESA WorldCover (внутри субальпики):")
+    print("\nBy ESA WorldCover class (within subalpine belt):")
     print(pd.DataFrame(esa_rows).to_string(index=False))
 
-    # --- 9. Сохранение чернового layers_v0_5_pilot.npz (layers_v0_esa.npz не трогаем!) ---
+    # --- 9. Save draft layers_v0_5_pilot.npz (leaving layers_v0_esa.npz untouched!) ---
+    # [RU] --- 9. Сохранение чернового layers_v0_5_pilot.npz (layers_v0_esa.npz не трогаем!) ---
     with np.load(BASE_V0_NPZ, allow_pickle=False) as base_data:
         payload = {k: base_data[k] for k in base_data.files}
     payload["p_zherep"] = p_zherep
@@ -848,10 +883,10 @@ def main() -> None:
     }
     OUT_REPORT_JSON.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    print(f"\n[OK] Черновой артефакт: {OUT_V05_NPZ} ({size_mb:.2f} МБ)")
-    print(f"[OK] Отчёт:             {OUT_REPORT_JSON}")
-    print(f"[OK] Превью GeoTIFF:    {OUT_PROB_TIF.name}, {OUT_UNC_TIF.name} (НЕ открывать во время слепой разметки теста!)")
-    print(f"[OK] Время выполнения:  {report['elapsed_sec']} с")
+    print(f"\n[OK] Draft artifact:    {OUT_V05_NPZ} ({size_mb:.2f} MB)")
+    print(f"[OK] Report:            {OUT_REPORT_JSON}")
+    print(f"[OK] Preview GeoTIFFs:  {OUT_PROB_TIF.name}, {OUT_UNC_TIF.name} (DO NOT open during blind test labeling!)")
+    print(f"[OK] Elapsed time:      {report['elapsed_sec']} s")
 
 
 if __name__ == "__main__":

@@ -1,29 +1,35 @@
-# Off-Trail Routing System (Черногора) — Инструкции проекта
+# Off-Trail Routing System (Chornohora) — Project Instructions
 
-Полная спецификация и единый источник истины (Single Source of Truth): `docs/SPEC_v3.md`.
-При любом противоречии между кодом, старыми заметками и `docs/SPEC_v3.md` приоритет всегда у `docs/SPEC_v3.md` и данного файла.
+**English** | [Русский](GEMINI.ru.md)
 
-## Суть и границы проекта
-* **Цель:** повысить достоверность карты проходимости для расчета пешеходных off-trail маршрутов в субальпийском поясе массива Черногора (Украинские Карпаты) за счет уточнения ESA WorldCover откалиброванной вероятностной моделью плотного стланика (жереп *Pinus mugo*) по данным Sentinel-2 и FABDEM, с количественной оценкой влияния на маршруты.
-* **Срок и баланс:** жесткий лимит **12 недель** (1 разработчик); 60% — геоданные, ML и экспериментальная валидация, 40% — движок маршрутизации, API, UI и контейнеризация.
-* **Стек:** Python (GEE API, `rasterio`, `geopandas`, `scikit-learn`, `catboost`, `scipy`, `numba`, `fastapi`, `gpxpy`), фронтенд — одна HTML/JS страница на **Leaflet** без сборщика, деплой — `Dockerfile` + `docker-compose.yml`.
+Full technical specification and Single Source of Truth (SSoT): `docs/SPEC_v3.md` ([Russian version](docs/SPEC_v3.ru.md)).
+In case of any discrepancy between code, legacy notes, and `docs/SPEC_v3.md`, `docs/SPEC_v3.md` and this file always take precedence.
 
-## Структура репозитория
+## Project Scope & Constraints
+* **Goal:** Improve traversability map reliability for off-trail hiking route planning in the subalpine belt of the Chornohora massif (Ukrainian Carpathians) by refining ESA WorldCover with a calibrated probabilistic model of dense dwarf pine (*Pinus mugo*, locally *zherep*) built on Sentinel-2 and FABDEM data, with quantitative evaluation of route-level impact.
+* **Timeline & Balance:** Hard limit of **12 weeks** (1 developer); 60% geodata, ML, and experimental validation, 40% routing engine, API, UI, and containerization.
+* **Tech Stack:** Python (GEE API, `rasterio`, `geopandas`, `scikit-learn`, `catboost`, `scipy`, `numba`, `fastapi`, `gpxpy`), frontend — single-page HTML/JS app on **Leaflet** with zero bundler, deployment — `Dockerfile` + `docker-compose.yml`.
+
+## Repository Structure
 ```text
 /Users/mgrishko/study/diploma/off-trail-project/
-├── GEMINI.md                    # Этот файл (всегда в контексте)
-├── docs/SPEC_v3.md              # Полная спецификация v3
-├── .agents/rules/               # Модульные правила (gis-ml, routing, experiments)
-├── config/cost_config.yaml      # Веса проходимости и штрафы (монтируется :ro)
-├── pipeline/                    # Офлайн GEE, OSM, разметка, ML, сборка layers_vN.npz
-├── router/                      # Ядро Numba A*, cost-модель, supercover-сглаживание
-├── app/                         # FastAPI (1 процесс + threadpool)
-├── static/                      # SPA UI на Leaflet (без React/сборщиков)
-├── experiments/                 # Скрипты и артефакты Экспериментов №1–3
-├── tests/                       # Верификация Дейкстрой, property-тесты, бенчмарки
+├── GEMINI.md                    # This file (always in context)
+├── GEMINI.ru.md                 # Russian copy of project instructions
+├── docs/SPEC_v3.md              # Full v3 specification (EN, Single Source of Truth)
+├── docs/SPEC_v3.ru.md           # Full v3 specification (RU copy)
+├── docs/ru/rules/               # Russian reference copies of agent rules
+├── .agents/rules/               # Modular agent rules (gis-ml, routing, experiments)
+├── config/cost_config.yaml      # Traversal weights & penalties (mounted :ro)
+├── pipeline/                    # Offline GEE, OSM, labeling, ML, layers_vN.npz assembly
+├── router/                      # Numba A* core, cost model, supercover smoothing
+├── app/                         # FastAPI service (1 worker + threadpool)
+├── static/                      # Leaflet SPA UI (no React/bundlers)
+├── experiments/                 # Scripts & artifacts for Experiments #1–3
+├── tests/                       # Dijkstra verification, property tests, benchmarks
 ├── data/
-│   ├── raw/                     # GeoTIFF из GEE, OSM (в .gitignore)
-│   ├── qgis/                    # Пространственные блоки, сетки, разметка
-│   └── artifacts/               # layers_vN.npz, manifest.json, PNG EPSG:3857
+│   ├── raw/                     # GEE GeoTIFFs, OSM extracts (.gitignored)
+│   ├── qgis/                    # Spatial blocks, grids, QGIS labeling
+│   └── artifacts/               # layers_vN.npz, manifest.json, EPSG:3857 PNG overlays
 ├── Dockerfile
 └── docker-compose.yml
+```

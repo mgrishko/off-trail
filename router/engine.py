@@ -1,4 +1,7 @@
-"""Высокоуровневый фасад маршрутизации (RoutingEngine) и координатный маппер (CoordinateMapper)."""
+"""High-level routing facade (RoutingEngine) and coordinate mapper (CoordinateMapper).
+
+[RU] Высокоуровневый фасад маршрутизации (RoutingEngine) и координатный маппер (CoordinateMapper).
+"""
 
 from __future__ import annotations
 
@@ -34,11 +37,17 @@ logger = logging.getLogger(__name__)
 
 
 class OutOfGridError(ValueError):
-    """Координаты точки выходят за границы рабочей растровой сетки."""
+    """Point coordinates lie outside the working raster grid extent.
+
+    [RU] Координаты точки выходят за границы рабочей растровой сетки.
+    """
 
 
 class CoordinateMapper:
-    """Преобразование координат между пиксельной сеткой UTM (row, col) и WGS84 (lat, lon)."""
+    """Coordinate conversion between the UTM pixel grid (row, col) and WGS84 (lat, lon).
+
+    [RU] Преобразование координат между пиксельной сеткой UTM (row, col) и WGS84 (lat, lon).
+    """
 
     def __init__(
         self,
@@ -78,7 +87,10 @@ class CoordinateMapper:
         return r, c
 
     def bbox_4326(self, *, precision: int = 6) -> list[list[float]]:
-        """Охватывающий прямоугольник [[south, west], [north, east]] по всем 4 углам UTM-сетки."""
+        """Bounding box [[south, west], [north, east]] computed from all 4 UTM grid corners.
+
+        [RU] Охватывающий прямоугольник [[south, west], [north, east]] по всем 4 углам UTM-сетки.
+        """
         x_min = self.affine[2]
         y_max = self.affine[5]
         x_max = x_min + self.width * self.affine[0]
@@ -102,7 +114,10 @@ class CoordinateMapper:
 
 
 class RoutingEngine:
-    """Фасад ядра маршрутизации: графы, связность, привязка, Numba A* и supercover-сглаживание."""
+    """Routing core facade: cost graphs, connectivity, snapping, Numba A*, and supercover smoothing.
+
+    [RU] Фасад ядра маршрутизации: графы, связность, привязка, Numba A* и supercover-сглаживание.
+    """
 
     def __init__(
         self,
@@ -159,7 +174,10 @@ class RoutingEngine:
         )
 
     def warmup(self) -> None:
-        """Прогреть Numba JIT на короткой проходимой паре внутри основной компоненты."""
+        """Warm up Numba JIT on a short passable cell pair inside the main component.
+
+        [RU] Прогреть Numba JIT на короткой проходимой паре внутри основной компоненты.
+        """
         if self.main_comp == 0:
             raise RuntimeError("No passable cells found in layers artifact")
 
@@ -196,7 +214,10 @@ class RoutingEngine:
         )
 
     def get_graph(self, mode: str | RoutingMode, theta_per_hour: float = 0.0) -> RoutingGraph:
-        """Вернуть предсобранный базовый граф или кэшированный энтропийный граф для theta > 0."""
+        """Return a prebuilt base graph or an LRU-cached entropic graph for theta > 0.
+
+        [RU] Вернуть предсобранный базовый граф или кэшированный энтропийный граф для theta > 0.
+        """
         routing_mode = parse_routing_mode(mode)
         theta_val = float(theta_per_hour)
         if theta_val < 0.0:
@@ -242,7 +263,10 @@ class RoutingEngine:
         already_snapped: bool = False,
         snap_distances_m: tuple[float, float] = (0.0, 0.0),
     ) -> RoutePlanResult:
-        """Построить и сгладить маршрут между пиксельными координатами (row, col)."""
+        """Plan and smooth a route between pixel coordinates (row, col).
+
+        [RU] Построить и сгладить маршрут между пиксельными координатами (row, col).
+        """
         routing_mode = parse_routing_mode(mode)
         sr0, sc0 = int(start_rc[0]), int(start_rc[1])
         gr0, gc0 = int(goal_rc[0]), int(goal_rc[1])
@@ -265,14 +289,15 @@ class RoutingEngine:
                     theta_per_hour=float(theta_per_hour),
                     reachable=False,
                     reason=(
-                        "Точка A или B находится слишком далеко от проходимого массива "
-                        "(рядом обрывы, озёра или склон > 35°)."
+                        "Point A or B is too far from passable terrain "
+                        "(near cliffs, lakes, or slopes > 35°)."
                     ),
                 )
             sr, sc, s_snap_m = s_sn
             gr, gc, g_snap_m = g_sn
 
-        # O(1) проверка связности
+        # O(1) connected-component reachability check.
+        # [RU] O(1) проверка связности.
         cid_s = int(self.component_id[sr, sc])
         cid_g = int(self.component_id[gr, gc])
         if cid_s != cid_g or cid_s == 0:
@@ -281,8 +306,8 @@ class RoutingEngine:
                 theta_per_hour=float(theta_per_hour),
                 reachable=False,
                 reason=(
-                    "Точки лежат в разных несвязных участках проходимой карты "
-                    "(разделены обрывами/озёрами/склонами > 35°)."
+                    "Points lie in disconnected passable regions of the map "
+                    "(separated by cliffs, lakes, or slopes > 35°)."
                 ),
                 snap_start_m=float(s_snap_m),
                 snap_goal_m=float(g_snap_m),
@@ -309,7 +334,7 @@ class RoutingEngine:
                 mode=routing_mode,
                 theta_per_hour=float(theta_per_hour),
                 reachable=False,
-                reason="Путь не найден.",
+                reason="Path not found.",
                 astar_ms=astar_ms,
                 expanded_nodes=expanded,
                 snap_start_m=float(s_snap_m),
@@ -359,13 +384,16 @@ class RoutingEngine:
         theta_per_hour: float = 0.0,
         snap_radius: int = 20,
     ) -> RoutePlanResult:
-        """Построить маршрут между координатами WGS84 (lat, lon)."""
+        """Plan a route between WGS84 (lat, lon) coordinates.
+
+        [RU] Построить маршрут между координатами WGS84 (lat, lon).
+        """
         sr0, sc0 = self.mapper.latlon_to_rc(start_latlon[0], start_latlon[1])
         gr0, gc0 = self.mapper.latlon_to_rc(goal_latlon[0], goal_latlon[1])
         if not self.mapper.in_bounds(sr0, sc0):
-            raise OutOfGridError("Точка A находится за пределами рабочей сетки Черногоры.")
+            raise OutOfGridError("Point A is outside the Chornohora working grid.")
         if not self.mapper.in_bounds(gr0, gc0):
-            raise OutOfGridError("Точка B находится за пределами рабочей сетки Черногоры.")
+            raise OutOfGridError("Point B is outside the Chornohora working grid.")
         return self.plan_rc(
             (sr0, sc0),
             (gr0, gc0),

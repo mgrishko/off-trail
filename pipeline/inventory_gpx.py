@@ -1,4 +1,7 @@
-"""Инвентаризация GPX-треков (Huawei Health и др.) и поиск off-trail сегментов >= 300 м (SPEC_v3.md §7.2)."""
+"""Inventory GPX tracks (Huawei Health, etc.) and find off-trail segments >= 300 m (SPEC_v3.md §7.2).
+
+[RU] Инвентаризация GPX-треков (Huawei Health и др.) и поиск off-trail сегментов >= 300 м (SPEC_v3.md §7.2).
+"""
 
 from __future__ import annotations
 
@@ -25,7 +28,10 @@ SUBALPINE_MIN_M = 1200.0
 
 
 def parse_gpx_points(gpx_path: Path) -> tuple[list[tuple[float, float, float | None, str | None]], str]:
-    """Читает GPX 1.0 / 1.1 и возвращает список (lat, lon, ele, time) + тип/название трека."""
+    """Read GPX 1.0 / 1.1 and return (lat, lon, ele, time) points with track type/name.
+
+    [RU] Читает GPX 1.0 / 1.1 и возвращает список (lat, lon, ele, time) + тип/название трека.
+    """
     tree = ET.parse(gpx_path)
     root = tree.getroot()
     ns_uri = root.tag.split("}")[0].strip("{") if "}" in root.tag else ""
@@ -57,7 +63,10 @@ def extract_offtrail_segments(
     in_subalpine: np.ndarray,
     min_len_m: float = MIN_OFFTRAIL_SEG_M,
 ) -> list[dict[str, float | int]]:
-    """Нарезает непрерывные участки off-trail внутри сетки и считает их длину."""
+    """Slice contiguous off-trail segments within the grid and compute their lengths.
+
+    [RU] Нарезает непрерывные участки off-trail внутри сетки и считает их длину.
+    """
     segs: list[dict[str, float | int]] = []
     valid = is_offtrail & in_grid
     n = len(valid)
@@ -89,8 +98,8 @@ def extract_offtrail_segments(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Инвентаризация GPX-треков для Эксперимента №2")
-    parser.add_argument("files", nargs="*", help="Пути к GPX-файлам (по умолчанию data/raw/gpx/*.gpx)")
+    parser = argparse.ArgumentParser(description="Inventory GPX tracks for Experiment #2")
+    parser.add_argument("files", nargs="*", help="Paths to GPX files (default: data/raw/gpx/*.gpx)")
     args = parser.parse_args()
 
     if args.files:
@@ -99,7 +108,7 @@ def main() -> None:
         gpx_files = sorted(RAW_GPX_DIR.glob("*.gpx")) if RAW_GPX_DIR.exists() else []
 
     if not gpx_files:
-        print(f"GPX-файлы не найдены (ожидаются в {RAW_GPX_DIR} или аргументами CLI).")
+        print(f"No GPX files found (expected in {RAW_GPX_DIR} or as CLI arguments).")
         return
 
     with rasterio.open(PROC_DIR / "chornohora_fabdem_30m.tif") as src:
@@ -108,7 +117,8 @@ def main() -> None:
         bounds = src.bounds
         rows, cols = dem.shape
 
-    # Буфер 30 м вокруг троп и подъездных дорог OSM
+    # 30 m buffer around OSM trails and access roads
+    # [RU] Буфер 30 м вокруг троп и подъездных дорог OSM
     osm_geoms = []
     for name in ("trails.gpkg", "roads.gpkg"):
         p = OSM_DIR / name
@@ -127,11 +137,11 @@ def main() -> None:
     total_segs = 0
     total_off_m = 0.0
 
-    print(f"=== ИНВЕНТАРИЗАЦИЯ GPX (буфер троп OSM = {TRAIL_BUFFER_M:.0f} м, порог сегмента >= {MIN_OFFTRAIL_SEG_M:.0f} м) ===")
+    print(f"=== GPX INVENTORY (OSM trail buffer = {TRAIL_BUFFER_M:.0f} m, segment threshold >= {MIN_OFFTRAIL_SEG_M:.0f} m) ===")
     for gpx_path in gpx_files:
         pts, trk_type = parse_gpx_points(gpx_path)
         if len(pts) < 2:
-            print(f"[SKIP] {gpx_path.name}: мало точек ({len(pts)})")
+            print(f"[SKIP] {gpx_path.name}: too few points ({len(pts)})")
             continue
 
         lats = np.array([p[0] for p in pts], dtype=np.float64)
@@ -144,7 +154,8 @@ def main() -> None:
         total_len_m = float(step_m.sum())
         in_grid = (xs >= bounds.left) & (xs <= bounds.right) & (ys >= bounds.bottom) & (ys <= bounds.top)
 
-        # Высота по FABDEM
+        # Elevation from FABDEM
+        # [RU] Высота по FABDEM
         col_idx = np.floor((xs - transform.c) / transform.a).astype(int)
         row_idx = np.floor((ys - transform.f) / transform.e).astype(int)
         valid_rc = in_grid & (row_idx >= 0) & (row_idx < rows) & (col_idx >= 0) & (col_idx < cols)
@@ -152,43 +163,47 @@ def main() -> None:
         h_dem[valid_rc] = dem[row_idx[valid_rc], col_idx[valid_rc]]
         in_subalpine = valid_rc & (h_dem >= SUBALPINE_MIN_M)
 
-        # Проверка попадания в 30-метровый буфер троп/дорог OSM (подвыборка / векторная проверка через GeoSeries)
+        # Check whether points fall inside the 30 m OSM trail/road buffer (vectorized GeoSeries check)
+        # [RU] Проверка попадания в 30-метровый буфер троп/дорог OSM
+        # [RU] (подвыборка / векторная проверка через GeoSeries)
         pt_gs = gpd.GeoSeries([Point(x, y) for x, y in zip(xs, ys)], crs="EPSG:32635")
         on_trail = pt_gs.within(osm_trails_buf).to_numpy()
         is_offtrail = ~on_trail
 
-        # Общая длина вне троп (внутри сетки)
+        # Total off-trail length within the grid
+        # [RU] Общая длина вне троп (внутри сетки)
         seg_off_mask = (is_offtrail[:-1] & is_offtrail[1:] & in_grid[:-1] & in_grid[1:])
         offtrail_total_m = float(step_m[seg_off_mask].sum())
 
         segs = extract_offtrail_segments(xs, ys, is_offtrail, in_grid, in_subalpine)
 
-        # Ближайшая вершина к середине трека
+        # Nearest peak to the track midpoint
+        # [RU] Ближайшая вершина к середине трека
         mid_pt = Point(float(np.median(xs)), float(np.median(ys)))
         dists = peaks.geometry.distance(mid_pt)
         p_idx = dists.idxmin()
-        near_peak = f"{peaks.loc[p_idx, 'name']} ({dists.loc[p_idx] / 1000:.1f} км)"
+        near_peak = f"{peaks.loc[p_idx, 'name']} ({dists.loc[p_idx] / 1000:.1f} km)"
 
         line = LineString(zip(xs, ys))
         touches_test = bool(line.intersects(test_union))
 
         eles = [p[2] for p in pts if p[2] is not None]
-        ele_str = f"{min(eles):.0f}..{max(eles):.0f} м (GPX)" if eles else "нет"
-        dem_str = f"{np.nanmin(h_dem):.0f}..{np.nanmax(h_dem):.0f} м (DEM)" if valid_rc.any() else "вне сетки"
+        ele_str = f"{min(eles):.0f}..{max(eles):.0f} m (GPX)" if eles else "none"
+        dem_str = f"{np.nanmin(h_dem):.0f}..{np.nanmax(h_dem):.0f} m (DEM)" if valid_rc.any() else "outside grid"
 
-        print(f"\nФайл: {gpx_path.name} | тип: {trk_type} | точек: {len(pts)} | дата: {(pts[0][3] or '')[:10]}")
-        print(f"  Длина: {total_len_m / 1000:.2f} км | в сетке Черногоры: {in_grid.mean():.1%} | субальпика >=1200 м: {in_subalpine.mean():.1%}")
-        print(f"  Высота: {ele_str} | {dem_str} | ориентир: {near_peak} | пересекает test-блоки: {touches_test}")
+        print(f"\nFile: {gpx_path.name} | type: {trk_type} | points: {len(pts)} | date: {(pts[0][3] or '')[:10]}")
+        print(f"  Length: {total_len_m / 1000:.2f} km | in Chornohora grid: {in_grid.mean():.1%} | subalpine belt >=1200 m: {in_subalpine.mean():.1%}")
+        print(f"  Elevation: {ele_str} | {dem_str} | landmark: {near_peak} | intersects test blocks: {touches_test}")
         print(
-            f"  Вне 30м буфера троп/дорог OSM: {offtrail_total_m:.0f} м ({offtrail_total_m / max(total_len_m, 1):.1%}) | "
-            f"непрерывных off-trail сегментов >= {MIN_OFFTRAIL_SEG_M:.0f} м: {len(segs)}"
+            f"  Outside 30m OSM trail/road buffer: {offtrail_total_m:.0f} m ({offtrail_total_m / max(total_len_m, 1):.1%}) | "
+            f"contiguous off-trail segments >= {MIN_OFFTRAIL_SEG_M:.0f} m: {len(segs)}"
         )
         for k, s in enumerate(segs, 1):
-            print(f"    Сегмент #{k}: {s['length_m']:.0f} м ({s['n_pts']} точек, субальпика {s['subalpine_frac']:.0%})")
+            print(f"    Segment #{k}: {s['length_m']:.0f} m ({s['n_pts']} points, subalpine belt {s['subalpine_frac']:.0%})")
             total_segs += 1
             total_off_m += float(s["length_m"])
 
-    print(f"\n=== ИТОГО: файлов={len(gpx_files)}, off-trail сегментов >= 300 м = {total_segs} (суммарно {total_off_m / 1000:.2f} км) ===")
+    print(f"\n=== TOTAL: files={len(gpx_files)}, off-trail segments >= 300 m = {total_segs} (total {total_off_m / 1000:.2f} km) ===")
 
 
 if __name__ == "__main__":

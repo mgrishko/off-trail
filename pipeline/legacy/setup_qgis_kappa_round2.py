@@ -1,4 +1,14 @@
-"""Создание отдельного полностью слепого проекта QGIS для переразметки round2 (30 ячеек, kappa).
+"""Build a standalone fully blind QGIS project for round-2 relabeling (30 cells, Cohen's kappa).
+
+Strict blindness guarantees:
+- Does NOT include test_cells_blind_150, test_subgrid_3x3, train_polygons_pilot,
+  kappa30_blind_key.csv, test_cells_strata_key.csv, Sentinel-2, or ESA WorldCover.
+- Includes only test_cells_kappa30_round2 (relabel_id 0..29), test_subgrid_kappa30_round2,
+  landmarks, and basemaps.
+- Transparent Selection Color (alpha=20) and outline-only SimpleLine styling with no fill.
+
+[RU]
+Создание отдельного полностью слепого проекта QGIS для переразметки round2 (30 ячеек, kappa).
 
 Гарантия полной слепоты:
 - В проект НЕ добавляются test_cells_blind_150, test_subgrid_3x3, train_polygons_pilot,
@@ -163,9 +173,9 @@ def style_subgrid(layer: QgsVectorLayer) -> None:
 def style_kappa_cells(layer: QgsVectorLayer) -> None:
     root_rule = QgsRuleBasedRenderer.Rule(None)
     rules = [
-        ("Не размечено (-1)", '"zherep_hits_0_to_9" < 0', "#ffea00", 0.9),
-        ("Жереп (>= 5/9)", '"zherep_hits_0_to_9" >= 5', "#ff5722", 0.8),
-        ("Фон / не жереп (0..4/9)", '"zherep_hits_0_to_9" >= 0 AND "zherep_hits_0_to_9" < 5', "#29b6f6", 0.8),
+        ("Unlabeled (-1)", '"zherep_hits_0_to_9" < 0', "#ffea00", 0.9),
+        ("Dwarf pine / zherep (>= 5/9)", '"zherep_hits_0_to_9" >= 5', "#ff5722", 0.8),
+        ("Background / non-zherep (0..4/9)", '"zherep_hits_0_to_9" >= 0 AND "zherep_hits_0_to_9" < 5', "#29b6f6", 0.8),
     ]
     for label, expr, color_hex, width_mm in rules:
         sym = _outline_only_fill_symbol(color_hex, width_mm)
@@ -255,12 +265,12 @@ def style_contours(layer: QgsVectorLayer) -> None:
                 "line_width_unit": "MM",
             }
         )
-        categories.append(QgsRendererCategory(float(elev), sym, f"{elev} м"))
+        categories.append(QgsRendererCategory(float(elev), sym, f"{elev} m"))
     layer.setRenderer(QgsCategorizedSymbolRenderer("elev_m", categories))
     layer.setOpacity(0.85)
     _apply_simple_labels(
         layer,
-        "to_int(\"elev_m\") || ' м'",
+        "to_int(\"elev_m\") || ' m'",
         color="#ffe082",
         size_pt=8.0,
         buffer_mm=0.7,
@@ -274,11 +284,11 @@ def style_dem(layer: QgsRasterLayer) -> None:
     ramp.setColorRampType(QgsColorRampShader.Type.Linear)
     ramp.setColorRampItemList(
         [
-            QgsColorRampShader.ColorRampItem(1200.0, QColor(27, 94, 32, 0), "1200 м"),
-            QgsColorRampShader.ColorRampItem(1450.0, QColor("#66bb6a"), "1450 м"),
-            QgsColorRampShader.ColorRampItem(1650.0, QColor("#ffee58"), "1650 м"),
-            QgsColorRampShader.ColorRampItem(1850.0, QColor("#ff7043"), "1850 м"),
-            QgsColorRampShader.ColorRampItem(2050.0, QColor("#ffffff"), "2050 м"),
+            QgsColorRampShader.ColorRampItem(1200.0, QColor(27, 94, 32, 0), "1200 m"),
+            QgsColorRampShader.ColorRampItem(1450.0, QColor("#66bb6a"), "1450 m"),
+            QgsColorRampShader.ColorRampItem(1650.0, QColor("#ffee58"), "1650 m"),
+            QgsColorRampShader.ColorRampItem(1850.0, QColor("#ff7043"), "1850 m"),
+            QgsColorRampShader.ColorRampItem(2050.0, QColor("#ffffff"), "2050 m"),
         ]
     )
     shader = QgsRasterShader()
@@ -298,7 +308,8 @@ def build_kappa_project() -> None:
     if hasattr(Qgis, "FilePathType") and hasattr(project, "setFilePathStorage"):
         project.setFilePathStorage(Qgis.FilePathType.Relative)
 
-    # Прозрачный цвет выделения: при выборе строки спутник под точками чистый
+    # Transparent selection color so satellite imagery remains unobstructed under selected cells.
+    # [RU] Прозрачный цвет выделения: при выборе строки спутник под точками чистый
     project.setSelectionColor(QColor(0, 255, 255, 20))
 
     extent_rect = QgsReferencedRectangle(QgsRectangle(*CHORNOHORA_EXTENT), crs)
@@ -322,7 +333,7 @@ def build_kappa_project() -> None:
     for name, uri, provider, checked, styler in layer_specs:
         layer = QgsVectorLayer(uri, name, "ogr") if provider == "ogr" else QgsRasterLayer(uri, name, provider)
         if not layer.isValid():
-            raise RuntimeError(f"Слой '{name}' невалиден ({provider})")
+            raise RuntimeError(f"Layer '{name}' is invalid ({provider})")
         if styler is not None:
             styler(layer)
         if provider == "ogr":
@@ -334,8 +345,8 @@ def build_kappa_project() -> None:
         print(f"[LAYER] {name:<28s} | checked={str(checked):<5s} | ro={str(ro_flag):<5s} | crs={layer.crs().authid()}")
 
     if not project.write(str(PROJECT_QGZ)):
-        raise RuntimeError(f"Не удалось сохранить {PROJECT_QGZ}: {project.error()}")
-    print(f"[OK] Слепой проект round2 сохранён: {PROJECT_QGZ} | selectionColor alpha={project.selectionColor().alpha()}")
+        raise RuntimeError(f"Failed to save {PROJECT_QGZ}: {project.error()}")
+    print(f"[OK] Blind round-2 project saved: {PROJECT_QGZ} | selectionColor alpha={project.selectionColor().alpha()}")
 
 
 def main() -> None:

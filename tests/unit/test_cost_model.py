@@ -1,4 +1,7 @@
-"""Модульные и регрессионные тесты для router/cost_model.py и config/cost_config.yaml."""
+"""Unit and regression tests for router/cost_model.py and config/cost_config.yaml.
+
+[RU] Модульные и регрессионные тесты для router/cost_model.py и config/cost_config.yaml.
+"""
 
 from __future__ import annotations
 
@@ -22,12 +25,16 @@ pytestmark = pytest.mark.unit
 
 
 # ---------------------------------------------------------------------------
-# Контракт config/cost_config.yaml и load_config / load_layers
+# Contract of config/cost_config.yaml and load_config / load_layers
+# [RU] Контракт config/cost_config.yaml и load_config / load_layers
 # ---------------------------------------------------------------------------
 
 
 def test_real_cost_config_contract() -> None:
-    """Проверить замороженный контракт config/cost_config.yaml по SPEC_v3 §5.1."""
+    """Verify the frozen config/cost_config.yaml contract per SPEC_v3 §5.1.
+
+    [RU] Проверить замороженный контракт config/cost_config.yaml по SPEC_v3 §5.1.
+    """
     cfg = load_config(CFG_PATH)
     for section in ("tobler", "barriers", "subalpine", "osm", "esa_weights", "ml_zherep", "smoothing", "warnings"):
         assert section in cfg, f"Missing config section: {section}"
@@ -64,7 +71,8 @@ def test_load_layers_roundtrip(tmp_path: Path, layers_factory) -> None:
 
 
 # ---------------------------------------------------------------------------
-# compute_resistance: режимы, ESA-доли, ML-домен, OSM-приоритет и барьеры
+# compute_resistance: modes, ESA fractions, ML domain, OSM overrides, and barriers
+# [RU] compute_resistance: режимы, ESA-доли, ML-домен, OSM-приоритет и барьеры
 # ---------------------------------------------------------------------------
 
 
@@ -87,12 +95,17 @@ def test_compute_resistance_tobler_mode_ignores_surface_and_trails(layers_factor
 def test_compute_resistance_esa_weighted_fractions_and_remainder(layers_factory, base_cost_config) -> None:
     layers = layers_factory(h=4, w=4)
     layers["esa_frac"][:] = 0.0
-    # Ячейка (0,0): 50% лес (10 -> 2.1) + 50% кустарник (20 -> 4.5) => 3.3
+    # Cell (0,0): 50% forest (10 -> 2.1) + 50% shrubland (20 -> 4.5) => 3.3.
+    # [RU] Ячейка (0,0): 50% лес (10 -> 2.1) + 50% кустарник (20 -> 4.5) => 3.3
     layers["esa_frac"][0, 0, 0] = 0.5  # code 10
     layers["esa_frac"][1, 0, 0] = 0.5  # code 20
-    # Ячейка (0,1): неполная сумма долей 0.6 леса + 0.4 остаток дополняется лугом (30 -> 1.6) => 0.6*2.1 + 0.4*1.6 = 1.9
+    # Cell (0,1): partial fraction sum 0.6 forest + 0.4 remainder filled with grassland (30 -> 1.6)
+    # => 0.6*2.1 + 0.4*1.6 = 1.9.
+    # [RU] Ячейка (0,1): неполная сумма долей 0.6 леса + 0.4 остаток дополняется лугом (30 -> 1.6)
+    # [RU] => 0.6*2.1 + 0.4*1.6 = 1.9
     layers["esa_frac"][0, 0, 1] = 0.6
-    # Ячейка (1,0): неизвестный класс / нулевые доли -> весь остаток 1.0 * 1.6 = 1.6
+    # Cell (1,0): unknown class / zero fractions -> full remainder 1.0 * 1.6 = 1.6.
+    # [RU] Ячейка (1,0): неизвестный класс / нулевые доли -> весь остаток 1.0 * 1.6 = 1.6
 
     eta, _ = compute_resistance(layers, base_cost_config, mode="esa")
     assert eta[0, 0] == pytest.approx(3.3)
@@ -113,11 +126,13 @@ def test_compute_resistance_ml_subalpine_domain_and_bernoulli_formula(layers_fac
     w_zh = float(base_cost_config["ml_zherep"]["w_zherep"])  # 15.0
 
     layers["subalpine"][:] = True
-    layers["subalpine"][3, :] = False  # ниже 1200 м
+    layers["subalpine"][3, :] = False  # below 1200 m | [RU] ниже 1200 м
     layers["p_zherep"][0, 0] = 0.0
     layers["p_zherep"][0, 1] = 0.5
     layers["p_zherep"][0, 2] = 1.0
-    layers["p_zherep"][3, 0] = 1.0  # вне субальпики -> должно игнорироваться!
+    # Outside the subalpine belt -> must be ignored.
+    # [RU] вне субальпики -> должно игнорироваться!
+    layers["p_zherep"][3, 0] = 1.0
 
     eta, _ = compute_resistance(layers, base_cost_config, mode="ml")
     assert eta[0, 0] == pytest.approx(w_esa)
@@ -145,15 +160,19 @@ def test_compute_resistance_osm_trail_and_road_override_flags(layers_factory, ba
 def test_compute_resistance_barriers_and_slope_overrides(layers_factory, base_cost_config) -> None:
     layers = layers_factory(h=6, w=6)
     layers["cliff"][0, 0] = True
-    layers["trail"][0, 0] = True  # обрыв на тропе остаётся барьером!
+    layers["trail"][0, 0] = True  # cliff on trail stays a barrier | [RU] обрыв на тропе остаётся барьером!
     layers["lake"][0, 1] = True
-    layers["water"][0, 2] = True  # река НИКОГДА не барьер при esa_water_impassable=False
-    layers["slope_max"][1, 0] = 35.0  # граница строгого > 35° -> проходимо
-    layers["slope_max"][1, 1] = 35.01  # > 35° вне тропы -> барьер
+    # Rivers are NEVER barriers when esa_water_impassable=False.
+    # [RU] река НИКОГДА не барьер при esa_water_impassable=False
+    layers["water"][0, 2] = True
+    # Boundary of strict > 35° threshold -> passable.
+    # [RU] граница строгого > 35° -> проходимо
+    layers["slope_max"][1, 0] = 35.0
+    layers["slope_max"][1, 1] = 35.01  # > 35° off-trail -> barrier | [RU] > 35° вне тропы -> барьер
     layers["slope_max"][1, 2] = 45.0
-    layers["trail"][1, 2] = True  # тропа перекрывает барьер уклона
+    layers["trail"][1, 2] = True  # trail overrides slope barrier | [RU] тропа перекрывает барьер уклона
     layers["slope_max"][1, 3] = 45.0
-    layers["road"][1, 3] = True  # дорога перекрывает барьер уклона
+    layers["road"][1, 3] = True  # road overrides slope barrier | [RU] дорога перекрывает барьер уклона
 
     _, imp = compute_resistance(layers, base_cost_config, mode="ml")
     assert bool(imp[0, 0]) is True
@@ -164,7 +183,8 @@ def test_compute_resistance_barriers_and_slope_overrides(layers_factory, base_co
     assert bool(imp[1, 2]) is False
     assert bool(imp[1, 3]) is False
 
-    # Отключение перекрытия уклона тропами/дорогами и обрывов/озёр
+    # Disable trail/road slope-barrier overrides and cliff/lake barriers.
+    # [RU] Отключение перекрытия уклона тропами/дорогами и обрывов/озёр
     base_cost_config["barriers"]["cliff_impassable"] = False
     base_cost_config["barriers"]["lake_impassable"] = False
     base_cost_config["barriers"]["trail_overrides_slope_barrier"] = False
@@ -177,20 +197,25 @@ def test_compute_resistance_barriers_and_slope_overrides(layers_factory, base_co
 
 
 def test_regression_b3_esa_water_impassable_flag_is_respected(layers_factory, base_cost_config) -> None:
-    """Регрессия B3: флаг esa_water_impassable=True блокирует esa_frac_80 >= 0.5 вне троп/дорог."""
+    """Regression B3: esa_water_impassable=True blocks esa_frac_80 >= 0.5 off trails/roads.
+
+    [RU] Регрессия B3: флаг esa_water_impassable=True блокирует esa_frac_80 >= 0.5 вне троп/дорог.
+    """
     layers = layers_factory(h=4, w=4)
     idx_80 = int(np.where(ESA_CLASSES == 80)[0][0])
     layers["esa_frac"][:] = 0.0
     layers["esa_frac"][idx_80, 1, 1] = 0.6
     layers["esa_frac"][idx_80, 1, 2] = 0.6
-    layers["trail"][1, 2] = True  # мост на тропе остаётся проходимым
-    layers["esa_frac"][idx_80, 1, 3] = 0.49  # ниже порога 0.5
+    layers["trail"][1, 2] = True  # trail bridge stays passable | [RU] мост на тропе остаётся проходимым
+    layers["esa_frac"][idx_80, 1, 3] = 0.49  # below 0.5 threshold | [RU] ниже порога 0.5
 
-    # При дефолтном False вода ESA проходима
+    # With default False, ESA water is passable.
+    # [RU] При дефолтном False вода ESA проходима
     _, imp_default = compute_resistance(layers, base_cost_config, mode="esa")
     assert bool(imp_default[1, 1]) is False
 
-    # При True становится барьером вне тропы
+    # With True, it becomes an off-trail barrier.
+    # [RU] При True становится барьером вне тропы
     base_cost_config["barriers"]["esa_water_impassable"] = True
     _, imp_strict = compute_resistance(layers, base_cost_config, mode="esa")
     assert bool(imp_strict[1, 1]) is True
@@ -199,14 +224,17 @@ def test_regression_b3_esa_water_impassable_flag_is_respected(layers_factory, ba
 
 
 # ---------------------------------------------------------------------------
-# build_graph: Тоблер, асимметрия, вода, corner-cutting, энтропийный риск
+# build_graph: Tobler speed, asymmetry, water, corner-cutting, entropic risk measure
+# [RU] build_graph: Тоблер, асимметрия, вода, corner-cutting, энтропийный риск
 # ---------------------------------------------------------------------------
 
 
 def test_build_graph_tobler_analytical_asymmetry_and_bounds(layers_factory, base_cost_config) -> None:
     layers = layers_factory(h=3, w=3, dem_val=1500.0)
-    # (1,1) -> (1,2): подъём +6 м на 30 м (S = +0.2)
-    # (1,1) -> (1,0): оптимальный спуск -1.5 м на 30 м (S = -0.05) -> v = 6.0 км/ч
+    # (1,1) -> (1,2): uphill +6 m over 30 m (S = +0.2).
+    # (1,1) -> (1,0): optimal downhill -1.5 m over 30 m (S = -0.05) -> v = 6.0 km/h.
+    # [RU] (1,1) -> (1,2): подъём +6 м на 30 м (S = +0.2)
+    # [RU] (1,1) -> (1,0): оптимальный спуск -1.5 м на 30 м (S = -0.05) -> v = 6.0 км/ч
     layers["dem"][1, 2] = 1506.0
     layers["dem"][1, 0] = 1498.5
 
@@ -215,7 +243,8 @@ def test_build_graph_tobler_analytical_asymmetry_and_bounds(layers_factory, base
     assert ec.shape == (8, 3, 3)
     assert ec.dtype == np.float32
 
-    # Рёбра за границу сетки строго inf
+    # Out-of-bounds edges are strictly inf.
+    # [RU] Рёбра за границу сетки строго inf
     up_idx = DIRS.index((-1, 0))
     left_idx = DIRS.index((0, -1))
     right_idx = DIRS.index((0, 1))
@@ -224,26 +253,29 @@ def test_build_graph_tobler_analytical_asymmetry_and_bounds(layers_factory, base
     assert np.all(np.isinf(ec[left_idx, :, 0]))
 
     base_v = 6.0 / 3.6
-    # Оптимальный спуск (S = -0.05): v = base_v => cost = 30 / (6/3.6) = 18.0 с
+    # Optimal downhill (S = -0.05): v = base_v => cost = 30 / (6/3.6) = 18.0 s.
+    # [RU] Оптимальный спуск (S = -0.05): v = base_v => cost = 30 / (6/3.6) = 18.0 с
     assert ec[left_idx, 1, 1] == pytest.approx(30.0 / base_v, rel=1e-5)
 
-    # Подъём (S = +0.2) vs спуск обратно (S = -0.2)
+    # Uphill (S = +0.2) vs return downhill (S = -0.2).
+    # [RU] Подъём (S = +0.2) vs спуск обратно (S = -0.2)
     v_up = base_v * math.exp(-3.5 * abs(0.2 - (-0.05)))
     v_dn = base_v * math.exp(-3.5 * abs(-0.2 - (-0.05)))
     assert ec[right_idx, 1, 1] == pytest.approx(30.0 / v_up, rel=1e-5)
     assert ec[left_idx, 1, 2] == pytest.approx(30.0 / v_dn, rel=1e-5)
     assert ec[right_idx, 1, 1] > ec[left_idx, 1, 2]
 
-    # Плоский диагональный шаг: длина 30*sqrt(2), S=0
+    # Flat diagonal step: length 30*sqrt(2), S=0.
+    # [RU] Плоский диагональный шаг: длина 30*sqrt(2), S=0
     v_flat = base_v * math.exp(-3.5 * 0.05)
     assert ec[diag_dr_idx, 1, 1] == pytest.approx(30.0 * math.sqrt(2.0) / v_flat, rel=1e-5)
 
 
 def test_build_graph_water_entry_penalty_and_bridge_override(layers_factory, base_cost_config) -> None:
     layers = layers_factory(h=3, w=4, dem_val=1500.0)
-    layers["water"][1, 1] = True  # брод без моста
+    layers["water"][1, 1] = True  # unbridged ford | [RU] брод без моста
     layers["water"][1, 2] = True
-    layers["trail"][1, 2] = True  # мост на тропе
+    layers["trail"][1, 2] = True  # trail bridge | [RU] мост на тропе
 
     g = build_graph(layers, base_cost_config, mode="esa")
     ec = g["edge_cost"]
@@ -251,16 +283,19 @@ def test_build_graph_water_entry_penalty_and_bridge_override(layers_factory, bas
     left_idx = DIRS.index((0, -1))
     penalty = float(base_cost_config["osm"]["water_crossing_penalty_s"])
 
-    # Вход (1,0) -> (1,1) несёт штраф, выход (1,1) -> (1,0) НЕ несёт штраф
+    # Entering water (1,0) -> (1,1) incurs penalty; exiting (1,1) -> (1,0) does NOT.
+    # [RU] Вход (1,0) -> (1,1) несёт штраф, выход (1,1) -> (1,0) НЕ несёт штраф
     assert ec[right_idx, 1, 0] - ec[left_idx, 1, 1] == pytest.approx(penalty, rel=1e-4)
-    # Вход на мост (1,1) -> (1,2) не несёт водный штраф
+    # Stepping onto a bridge (1,1) -> (1,2) incurs no water penalty.
+    # [RU] Вход на мост (1,1) -> (1,2) не несёт водный штраф
     assert g["water_entry_penalty"][1, 1] == pytest.approx(penalty)
     assert g["water_entry_penalty"][1, 2] == pytest.approx(0.0)
 
 
 def test_build_graph_forbids_diagonal_corner_cutting(layers_factory, base_cost_config) -> None:
     layers = layers_factory(h=4, w=4)
-    # Ставим обрыв в (1, 2); диагональ (1, 1) <-> (2, 2) обязана быть inf!
+    # Place a cliff at (1, 2); diagonal (1, 1) <-> (2, 2) must be inf (no diagonal corner-cutting).
+    # [RU] Ставим обрыв в (1, 2); диагональ (1, 1) <-> (2, 2) обязана быть inf!
     layers["cliff"][1, 2] = True
 
     g = build_graph(layers, base_cost_config, mode="esa")
@@ -269,7 +304,8 @@ def test_build_graph_forbids_diagonal_corner_cutting(layers_factory, base_cost_c
     ul_idx = DIRS.index((-1, -1))
     assert np.isinf(ec[dr_idx, 1, 1])
     assert np.isinf(ec[ul_idx, 2, 2])
-    # А ортогональные обходные рёбра (1,1)->(2,1)->(2,2) остаются конечными
+    # Orthogonal detour edges (1,1)->(2,1)->(2,2) remain finite.
+    # [RU] А ортогональные обходные рёбра (1,1)->(2,1)->(2,2) остаются конечными
     assert np.isfinite(ec[DIRS.index((1, 0)), 1, 1])
     assert np.isfinite(ec[DIRS.index((0, 1)), 2, 1])
 
@@ -294,27 +330,33 @@ def test_build_graph_entropic_risk_limits_monotonicity_and_admissibility(layers_
     assert g2["use_entropic"] is True
     assert "w_esa" in g2 and "apply_ml" in g2
 
-    # Предел theta -> 0+ совпадает с риск-нейтральной стоимостью
+    # Limit as theta -> 0+ matches the risk-neutral cost.
+    # [RU] Предел theta -> 0+ совпадает с риск-нейтральной стоимостью
     fin = np.isfinite(g0["edge_cost"])
     assert np.allclose(g_tiny["edge_cost"][fin], g0["edge_cost"][fin], rtol=1e-3)
 
-    # Монотонность по theta: c(theta=10) >= c(theta=2) >= c(theta=0)
+    # Monotonicity in theta: c(theta=10) >= c(theta=2) >= c(theta=0).
+    # [RU] Монотонность по theta: c(theta=10) >= c(theta=2) >= c(theta=0)
     assert np.all(g2["edge_cost"][fin] >= g0["edge_cost"][fin] - 1e-4)
     assert np.all(g10["edge_cost"][fin] >= g2["edge_cost"][fin] - 1e-4)
 
-    # Строгое превышение для p=0.4 в субальпике вне тропы
+    # Strictly higher cost for p=0.4 off-trail inside the subalpine belt.
+    # [RU] Строгое превышение для p=0.4 в субальпике вне тропы
     r_idx = DIRS.index((0, 1))
     assert g2["edge_cost"][r_idx, 1, 1] > g0["edge_cost"][r_idx, 1, 1]
 
-    # Нет NaN/overflow даже при большом theta=20 и крутом уклоне
+    # No NaN or overflow even at large theta=20 and steep slope.
+    # [RU] Нет NaN/overflow даже при большом theta=20 и крутом уклоне
     layers["dem"][1, 2] = 1510.0
     g20 = build_graph(layers, base_cost_config, mode="ml", theta_per_hour=20.0)
     assert not np.any(np.isnan(g20["edge_cost"]))
 
-    # Вне субальпики энтропийный риск не меняет цену ребра
+    # Outside the subalpine belt, the entropic risk measure leaves edge cost unchanged.
+    # [RU] Вне субальпики энтропийный риск не меняет цену ребра
     assert g2["edge_cost"][r_idx, 3, 0] == pytest.approx(g0["edge_cost"][r_idx, 3, 0], rel=1e-6)
 
-    # Допустимость эвристики на каждом конечном ребре
+    # Heuristic admissibility holds on every finite edge.
+    # [RU] Допустимость эвристики на каждом конечном ребре
     max_v = float(g2["max_speed_ms"])
     eta_min = float(g2["eta_min"])
     for d_idx, (dr, dc) in enumerate(DIRS):
@@ -325,33 +367,44 @@ def test_build_graph_entropic_risk_limits_monotonicity_and_admissibility(layers_
 
 
 # ---------------------------------------------------------------------------
-# snap_to_passable (включая регрессию B1)
+# snap_to_passable (including regression B1)
+# [RU] snap_to_passable (включая регрессию B1)
 # ---------------------------------------------------------------------------
 
 
 def test_snap_to_passable_exact_nearest_out_of_radius_and_units(layers_factory, base_cost_config) -> None:
-    """Регрессия B1: snap_to_passable возвращает расстояние в метрах с учётом cell_size_m."""
+    """Regression B1: snap_to_passable returns distance in meters scaled by cell_size_m.
+
+    [RU] Регрессия B1: snap_to_passable возвращает расстояние в метрах с учётом cell_size_m.
+    """
     layers = layers_factory(h=10, w=10)
-    # Барьер 3x3 вокруг (5, 5)
+    # 3x3 barrier centered at (5, 5).
+    # [RU] Барьер 3x3 вокруг (5, 5)
     layers["cliff"][4:7, 4:7] = True
     comp = recompute_components(layers, base_cost_config)
 
-    # Уже проходимая ячейка -> смещение 0.0 м
+    # Already passable cell -> 0.0 m offset.
+    # [RU] Уже проходимая ячейка -> смещение 0.0 м
     assert snap_to_passable(1, 1, comp) == (1, 1, 0.0)
 
-    # Центр барьера (5, 5) находится на расстоянии 2 пикселей по ортогонали -> 60.0 м при cell_size_m=30.0
+    # Barrier center (5, 5) is 2 orthogonal pixels away -> 60.0 m at cell_size_m=30.0.
+    # [RU] Центр барьера (5, 5) находится на расстоянии 2 пикселей по ортогонали
+    # [RU] -> 60.0 м при cell_size_m=30.0
     snapped = snap_to_passable(5, 5, comp, max_radius=5, cell_size_m=30.0)
     assert snapped is not None
     sr, sc, dist_m = snapped
     assert comp[sr, sc] == 1
     assert dist_m == pytest.approx(60.0)
 
-    # С нестандартным cell_size_m=10.0 -> 20.0 м
+    # With custom cell_size_m=10.0 -> 20.0 m.
+    # [RU] С нестандартным cell_size_m=10.0 -> 20.0 м
     snapped_10 = snap_to_passable(5, 5, comp, max_radius=5, cell_size_m=10.0)
     assert snapped_10 is not None and snapped_10[2] == pytest.approx(20.0)
 
-    # Слишком малый радиус -> None
+    # Radius too small -> None.
+    # [RU] Слишком малый радиус -> None
     assert snap_to_passable(5, 5, comp, max_radius=1) is None
 
-    # Далеко за границами сетки -> None без IndexError
+    # Far outside grid bounds -> None without IndexError.
+    # [RU] Далеко за границами сетки -> None без IndexError
     assert snap_to_passable(-100, -100, comp, max_radius=5) is None

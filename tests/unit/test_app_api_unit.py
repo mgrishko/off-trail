@@ -1,4 +1,7 @@
-"""Модульные, контрактные и security-тесты FastAPI-сервиса app/main.py на синтетическом RouterState."""
+"""Unit, contract, and security tests for the FastAPI service app/main.py on synthetic RouterState.
+
+[RU] Модульные, контрактные и security-тесты FastAPI-сервиса app/main.py на синтетическом RouterState.
+"""
 
 from __future__ import annotations
 
@@ -19,18 +22,19 @@ pytestmark = pytest.mark.unit
 
 
 # ---------------------------------------------------------------------------
-# Вспомогательные функции и RouterState lifecycle
+# Helper functions and RouterState lifecycle
+# [RU] Вспомогательные функции и RouterState lifecycle
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
     "minutes,expected",
     [
-        (0.0, "0ч 00м"),
-        (5.4, "0ч 05м"),
-        (59.6, "1ч 00м"),  # перенос 60 минут в следующий час
-        (60.0, "1ч 00м"),
-        (125.4, "2ч 05м"),
+        (0.0, "0h 00m"),
+        (5.4, "0h 05m"),
+        (59.6, "1h 00m"),  # carry 60 minutes into the next hour | [RU] перенос 60 минут в следующий час
+        (60.0, "1h 00m"),
+        (125.4, "2h 05m"),
     ],
 )
 def test_fmt_hm_formatting(minutes: float, expected: str) -> None:
@@ -42,11 +46,13 @@ def test_resolve_artifacts_priority_and_missing_raises(tmp_path: Path) -> None:
     art_dir.mkdir()
     settings = AppSettings(artifacts_dir=art_dir, cost_config_path=CFG_PATH, layers_path=None)
 
-    # 1. Отсутствие файла -> RuntimeError при загрузке RoutingService
+    # 1. Missing layers file -> RuntimeError when loading RoutingService.
+    # [RU] 1. Отсутствие файла -> RuntimeError при загрузке RoutingService
     with pytest.raises(RuntimeError, match="Layers artifact not found"):
         RoutingService.from_settings(settings)
 
-    # 2. Fallback на layers_v0_6_s2only.npz
+    # 2. Fallback to layers_v0_6_s2only.npz.
+    # [RU] 2. Fallback на layers_v0_6_s2only.npz
     (art_dir / "layers_v0_6_s2only.npz").write_bytes(b"")
     (art_dir / "manifest_v0_6_s2only.json").write_text("{}", encoding="utf-8")
     (art_dir / "overlays_v0_6_bounds.json").write_text("{}", encoding="utf-8")
@@ -55,7 +61,8 @@ def test_resolve_artifacts_priority_and_missing_raises(tmp_path: Path) -> None:
     assert mp is not None and mp.name == "manifest_v0_6_s2only.json"
     assert op is not None and op.name == "overlays_v0_6_bounds.json"
 
-    # 3. Приоритет layers_v1.npz + manifest.json + overlays_v1_bounds.json
+    # 3. Priority for layers_v1.npz + manifest.json + overlays_v1_bounds.json.
+    # [RU] 3. Приоритет layers_v1.npz + manifest.json + overlays_v1_bounds.json
     (art_dir / "layers_v1.npz").write_bytes(b"")
     (art_dir / "manifest.json").write_text("{}", encoding="utf-8")
     (art_dir / "overlays_v1_bounds.json").write_text("{}", encoding="utf-8")
@@ -64,7 +71,8 @@ def test_resolve_artifacts_priority_and_missing_raises(tmp_path: Path) -> None:
     assert mp is not None and mp.name == "manifest.json"
     assert op is not None and op.name == "overlays_v1_bounds.json"
 
-    # 4. Переопределение через LAYERS_PATH: не подменяет чужой manifest_v0_6_s2only.json / overlays!
+    # 4. LAYERS_PATH override must not pick up an unrelated manifest_v0_6_s2only.json or overlays.
+    # [RU] 4. Переопределение через LAYERS_PATH: не подменяет чужой manifest_v0_6_s2only.json / overlays!
     custom = tmp_path / "custom.npz"
     custom.write_bytes(b"")
     lp, mp, op = resolve_artifacts(AppSettings(artifacts_dir=art_dir, cost_config_path=CFG_PATH, layers_path=custom))
@@ -72,7 +80,8 @@ def test_resolve_artifacts_priority_and_missing_raises(tmp_path: Path) -> None:
     assert mp is None
     assert op is None
 
-    # 5. Кастомный LAYERS_PATH с совпадающим manifest_<tag>.json корректно находит свой манифест
+    # 5. Custom LAYERS_PATH with a matching manifest_<tag>.json resolves its own manifest.
+    # [RU] 5. Кастомный LAYERS_PATH с совпадающим manifest_<tag>.json корректно находит свой манифест
     custom_v2 = art_dir / "layers_v2_exp.npz"
     custom_v2.write_bytes(b"")
     (art_dir / "manifest_v2_exp.json").write_text("{}", encoding="utf-8")
@@ -128,26 +137,30 @@ def test_index_health_meta_and_overlay_security(make_synthetic_app_client) -> No
         assert isinstance(m["presets"], list)
         assert "30×30" in m["disclaimer"]
 
-        # GET /overlays/{filename}: разрешённый файл
+        # GET /overlays/{filename}: allowlisted overlay file.
+        # [RU] GET /overlays/{filename}: разрешённый файл
         r_ok = client.get("/overlays/p_zherep_v0_6_3857.png")
         assert r_ok.status_code == 200
         assert r_ok.headers["content-type"] == "image/png"
         assert r_ok.content == TINY_PNG_BYTES
 
-        # Запрет неразрешённых файлов и path traversal
+        # Reject non-allowlisted files and path traversal attempts.
+        # [RU] Запрет неразрешённых файлов и path traversal
         (art_dir / "secret.png").write_bytes(TINY_PNG_BYTES)
         assert client.get("/overlays/secret.png").status_code == 404
         assert client.get("/overlays/manifest_v0_6_s2only.json").status_code == 400
         assert client.get("/overlays/..%2Fmanifest_v0_6_s2only.json").status_code in (400, 404)
         assert client.get("/overlays/../manifest_v0_6_s2only.json").status_code in (400, 404)
 
-        # Файл из белого списка удалён с диска -> 404
+        # Allowlisted file removed from disk -> HTTP 404.
+        # [RU] Файл из белого списка удалён с диска -> 404
         (art_dir / "unc_ens_v0_6_3857.png").unlink()
         assert client.get("/overlays/unc_ens_v0_6_3857.png").status_code == 404
 
 
 # ---------------------------------------------------------------------------
-# POST /route: режимы, флаги сегментов, граничные случаи, регрессии B1 и B5
+# POST /route: modes, segment flags, edge cases, and regressions B1 & B5
+# [RU] POST /route: режимы, флаги сегментов, граничные случаи, регрессии B1 и B5
 # ---------------------------------------------------------------------------
 
 
@@ -155,7 +168,8 @@ def test_route_both_ml_avoids_zherep_and_matches_ui_contract(
     make_synthetic_app_client, base_cost_config
 ) -> None:
     layers = make_synthetic_layers(h=24, w=24, cfg=base_cost_config, default_esa_class=30)
-    # Полоса плотного жерепа по центру (rows 8..15, cols 8..14)
+    # Dense dwarf pine (zherep) strip across the center (rows 8..15, cols 8..14).
+    # [RU] Полоса плотного жерепа по центру (rows 8..15, cols 8..14)
     layers["p_zherep"][8:16, 8:15] = 0.95
 
     client, state, _, _ = make_synthetic_app_client(layers)
@@ -171,11 +185,13 @@ def test_route_both_ml_avoids_zherep_and_matches_ui_contract(
         assert d["data_version"] == "v0.6-test-synth"
         assert len(d["snapped_start"]) == 2 and len(d["snapped_goal"]) == 2
 
-        # ML должен обойти полосу жерепа лучше ESA
+        # ML mode must detour around the dwarf pine (zherep) strip better than ESA.
+        # [RU] ML должен обойти полосу жерепа лучше ESA
         assert d["ml"]["flags"]["zherep_p50_m"] < d["esa"]["flags"]["zherep_p50_m"]
         assert d["comparison"]["zherep_avoided_m"] > 0
 
-        # Контракт полей для static/index.html
+        # Response field contract for static/index.html.
+        # [RU] Контракт полей для static/index.html
         for key in ("esa", "ml"):
             r = d[key]
             for field in (
@@ -213,8 +229,14 @@ def test_route_all_single_modes_and_entropic_theta(make_synthetic_app_client, ba
 
 
 def test_route_segment_kinds_and_warning_flags(make_synthetic_app_client, base_cost_config) -> None:
-    """Проверить классификацию всех типов сегментов (trail, zherep, high_unc, water, steep, offtrail) и флагов."""
-    # Узкий 1-клеточный коридор (row=3), обнесённый обрывами, чтобы маршрут прошёл через все ячейки по порядку
+    """Verify all segment kinds (trail, zherep, high_unc, water, steep, offtrail) and warning flags.
+
+    [RU] Проверить классификацию всех типов сегментов
+    (trail, zherep, high_unc, water, steep, offtrail) и флагов.
+    """
+    # Narrow 1-cell corridor (row=3) walled by cliffs so the route traverses every cell in order.
+    # [RU] Узкий 1-клеточный коридор (row=3), обнесённый обрывами,
+    # [RU] чтобы маршрут прошёл через все ячейки по порядку
     layers = make_synthetic_layers(h=7, w=14, cfg=base_cost_config)
     layers["cliff"][:] = True
     layers["cliff"][3, 1:13] = False
@@ -283,9 +305,13 @@ def test_route_start_equals_goal_edge_case(make_synthetic_app_client) -> None:
 def test_regression_b1_route_snap_distance_reported_in_meters_not_x30(
     make_synthetic_app_client, base_cost_config
 ) -> None:
-    """Регрессия B1: смещение привязки на 1 ячейку (30 м) должно приходить как 30.0 м, а не 900.0 м!"""
+    """Regression B1: a 1-cell (30 m) snap offset must be reported as 30.0 m, not 900.0 m.
+
+    [RU] Регрессия B1: смещение привязки на 1 ячейку (30 м) должно приходить как 30.0 м, а не 900.0 м!
+    """
     layers = make_synthetic_layers(h=16, w=16, cfg=base_cost_config)
-    # Одиночная ячейка обрыва в (5, 5): ближайшая проходимая на расстоянии ровно 1 пикс. = 30.0 м
+    # Single cliff cell at (5, 5): nearest passable cell is exactly 1 pixel = 30.0 m away.
+    # [RU] Одиночная ячейка обрыва в (5, 5): ближайшая проходимая на расстоянии ровно 1 пикс. = 30.0 м
     layers["cliff"][5, 5] = True
 
     client, state, _, _ = make_synthetic_app_client(layers)
@@ -304,9 +330,13 @@ def test_regression_b1_route_snap_distance_reported_in_meters_not_x30(
 def test_route_unreachable_snap_none_and_disjoint_components(
     make_synthetic_app_client, base_cost_config
 ) -> None:
-    # 1. Точка внутри огромного массива обрывов (> max_radius=20) -> snap returns None -> reachable=False
+    # 1. Point deep inside a large cliff area (> max_radius=20) -> snap returns None -> reachable=False.
+    # [RU] 1. Точка внутри огромного массива обрывов (> max_radius=20)
+    # [RU] -> snap returns None -> reachable=False
     layers = make_synthetic_layers(h=50, w=50, cfg=base_cost_config)
-    layers["cliff"][0:25, 0:25] = True  # угол (1, 1) на расстоянии > 20 от проходимых
+    # Corner (1, 1) is more than 20 cells away from any passable cell.
+    # [RU] угол (1, 1) на расстоянии > 20 от проходимых
+    layers["cliff"][0:25, 0:25] = True
     client, state, _, _ = make_synthetic_app_client(layers)
     with client:
         resp = client.post(
@@ -316,9 +346,10 @@ def test_route_unreachable_snap_none_and_disjoint_components(
         assert resp.status_code == 200
         d = resp.json()
         assert d["reachable"] is False
-        assert "слишком далеко" in d["reason"]
+        assert "too far" in d["reason"]
 
-    # 2. Прямая проверка O(1) отказа по component_id в RoutingService.compute_single_route_rc
+    # 2. Direct check of O(1) rejection by component_id in RoutingService.compute_single_route_rc.
+    # [RU] 2. Прямая проверка O(1) отказа по component_id в RoutingService.compute_single_route_rc
     layers2 = make_synthetic_layers(h=10, w=10, cfg=base_cost_config)
     layers2["cliff"][:, 5] = True
     recompute_components(layers2, base_cost_config)
@@ -326,11 +357,14 @@ def test_route_unreachable_snap_none_and_disjoint_components(
     with client2:
         res_disjoint = state2.compute_single_route_rc("ml", 2, 2, 2, 8, 0.0, 0.0, 0.0).model_dump(exclude_none=True)
         assert res_disjoint["reachable"] is False
-        assert "разных несвязных" in res_disjoint["reason"]
+        assert "disconnected" in res_disjoint["reason"]
 
 
 def test_openapi_schema_exposes_typed_response_models(make_synthetic_app_client) -> None:
-    """OpenAPI-схема должна содержать типизированные Pydantic response_model."""
+    """Ensure the OpenAPI schema exposes typed Pydantic response models.
+
+    [RU] OpenAPI-схема должна содержать типизированные Pydantic response_model.
+    """
     client, _, _, _ = make_synthetic_app_client()
     with client:
         resp = client.get("/openapi.json")
@@ -340,24 +374,31 @@ def test_openapi_schema_exposes_typed_response_models(make_synthetic_app_client)
 
 
 def test_regression_b5_route_validation_out_of_bounds_and_invalid_inputs(make_synthetic_app_client) -> None:
-    """Регрессия B5: валидация диапазонов WGS84, NaN/Inf, неверного mode и out-of-bounds."""
+    """Regression B5: validate WGS84 bounds, NaN/Inf, invalid mode, and out-of-bounds coordinates.
+
+    [RU] Регрессия B5: валидация диапазонов WGS84, NaN/Inf, неверного mode и out-of-bounds.
+    """
     client, state, _, _ = make_synthetic_app_client()
     with client:
         inside = state.rc_to_latlon(5, 5)
-        # Киев — за пределами сетки -> 400
+        # Kyiv is outside the grid -> HTTP 400.
+        # [RU] Киев — за пределами сетки -> 400
         assert client.post("/route", json={"start": [50.45, 30.52], "goal": inside, "mode": "ml"}).status_code == 400
         assert client.post("/route", json={"start": inside, "goal": [50.45, 30.52], "mode": "ml"}).status_code == 400
 
-        # Невалидный mode / theta -> 422
+        # Invalid mode or theta -> HTTP 422.
+        # [RU] Невалидный mode / theta -> 422
         assert client.post("/route", json={"start": inside, "goal": inside, "mode": "bad"}).status_code == 422
         assert client.post("/route", json={"start": inside, "goal": inside, "theta_per_hour": -1.0}).status_code == 422
         assert client.post("/route", json={"start": inside, "goal": inside, "theta_per_hour": 25.0}).status_code == 422
 
-        # Вне WGS84 -> 422
+        # Outside valid WGS84 ranges -> HTTP 422.
+        # [RU] Вне WGS84 -> 422
         assert client.post("/route", json={"start": [95.0, 24.5], "goal": inside}).status_code == 422
         assert client.post("/route", json={"start": inside, "goal": [48.1, 200.0]}).status_code == 422
 
-        # NaN в JSON (сырой body) -> 422 (не 500!)
+        # NaN in raw JSON body -> HTTP 422 (not 500).
+        # [RU] NaN в JSON (сырой body) -> 422 (не 500!)
         r_nan = client.post(
             "/route",
             content='{"start": [NaN, 24.5], "goal": [48.1, 24.5]}',
@@ -374,11 +415,12 @@ def test_regression_b5_route_validation_out_of_bounds_and_invalid_inputs(make_sy
 def test_gpx_export_2d_3d_sanitization_and_validation(make_synthetic_app_client) -> None:
     client, _, _, _ = make_synthetic_app_client()
     with client:
-        # 3D координаты и спецсимволы в имени
+        # 3D coordinates and special characters in track name.
+        # [RU] 3D координаты и спецсимволы в имени
         r3 = client.post(
             "/gpx",
             json={
-                "name": "Говерла / Петрос! 2026",
+                "name": "Hoverla / Petros! 2026",
                 "coordinates": [[24.50, 48.16, 2061.0], [24.42, 48.17, 2020.5]],
             },
         )
@@ -393,7 +435,8 @@ def test_gpx_export_2d_3d_sanitization_and_validation(make_synthetic_app_client)
         assert pts[0].longitude == pytest.approx(24.50)
         assert pts[0].elevation == pytest.approx(2061.0)
 
-        # 2D координаты и пустое после чистки имя -> fallback route.gpx
+        # 2D coordinates and name empty after sanitization -> fallback to route.gpx.
+        # [RU] 2D координаты и пустое после чистки имя -> fallback route.gpx
         r2 = client.post(
             "/gpx",
             json={"name": "!!!   ///", "coordinates": [[24.50, 48.16], [24.51, 48.17]]},
@@ -403,7 +446,8 @@ def test_gpx_export_2d_3d_sanitization_and_validation(make_synthetic_app_client)
         parsed2 = gpxpy.parse(r2.text)
         assert parsed2.tracks[0].segments[0].points[0].elevation is None
 
-        # Валидация ошибок
+        # Input validation error cases.
+        # [RU] Валидация ошибок
         assert client.post("/gpx", json={"name": "short", "coordinates": [[24.5, 48.1]]}).status_code == 422
         assert client.post("/gpx", json={"name": "x" * 121, "coordinates": [[24.5, 48.1], [24.6, 48.2]]}).status_code == 422
         assert client.post("/gpx", json={"name": "bad_pt", "coordinates": [[24.5], [24.6, 48.2]]}).status_code == 400

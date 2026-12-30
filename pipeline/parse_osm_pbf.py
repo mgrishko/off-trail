@@ -12,7 +12,8 @@ PBF_PATH = PROJECT_ROOT / "data" / "raw" / "chornohora.osm.pbf"
 OUT_DIR = PROJECT_ROOT / "data" / "raw" / "osm"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-# Границы сетки GEE EPSG:32635 (E: 294000..333990, N: 5321010..5346000) с запасом 1 км
+# GEE EPSG:32635 grid bounds (E: 294000..333990, N: 5321010..5346000) with a 1 km margin
+# [RU] Границы сетки GEE EPSG:32635 (E: 294000..333990, N: 5321010..5346000) с запасом 1 км
 CLIP_BOX = box(293000, 5320010, 334990, 5347000)
 
 LAYERS = {
@@ -31,14 +32,17 @@ KEEP_COLS = ["name", "highway", "waterway", "water", "natural", "boundary", "lei
 
 
 def resolve_osmium() -> str:
-    """Найти бинарник osmium в PATH или рядом с текущим интерпретатором Python."""
+    """Locate the osmium binary in PATH or next to the active Python interpreter.
+
+    [RU] Найти бинарник osmium в PATH или рядом с текущим интерпретатором Python.
+    """
     found = shutil.which("osmium")
     if found:
         return found
     candidate = Path(sys.executable).parent / "osmium"
     if candidate.is_file():
         return str(candidate)
-    raise FileNotFoundError("Не найден бинарник osmium ни в PATH, ни рядом с Python.")
+    raise FileNotFoundError("osmium binary not found in PATH or alongside the Python interpreter.")
 
 
 def extract_layer(name: str, filters: list[str], tmp_dir: Path, osmium_bin: str) -> None:
@@ -56,7 +60,7 @@ def extract_layer(name: str, filters: list[str], tmp_dir: Path, osmium_bin: str)
 
     gdf = gpd.read_file(tmp_geojson)
     if gdf.empty:
-        print(f"[WARN] {name}: 0 объектов")
+        print(f"[WARN] {name}: 0 features")
         return
 
     if gdf.crs is None:
@@ -74,12 +78,12 @@ def extract_layer(name: str, filters: list[str], tmp_dir: Path, osmium_bin: str)
 
     out_path = OUT_DIR / f"{name}.gpkg"
     gdf.to_file(out_path, driver="GPKG")
-    print(f"[OK] {name}: {len(gdf)} объектов -> {out_path}")
+    print(f"[OK] {name}: {len(gdf)} features -> {out_path}")
 
 
 def main() -> None:
     if not PBF_PATH.exists():
-        raise FileNotFoundError(f"Сначала обрежь дамп в {PBF_PATH}")
+        raise FileNotFoundError(f"Clip the OSM dump to {PBF_PATH} first")
 
     osmium_bin = resolve_osmium()
     with tempfile.TemporaryDirectory() as tmp:

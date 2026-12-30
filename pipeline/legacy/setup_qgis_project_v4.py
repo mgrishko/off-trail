@@ -1,4 +1,15 @@
-"""Создание проекта QGIS v4 (chornohora_labeling_v4.qgz) без перезаписи v1/v2/v3.
+"""Build QGIS project v4 (chornohora_labeling_v4.qgz) without overwriting v1/v2/v3.
+
+Differences from chornohora_labeling.qgz:
+- Adds two read-only guidance layers at the top (strictly without ML/S2/ESA/test leakage):
+    * todo_labeling_pins         — 55 numbered hollow markers (15 HN + 40 ZH);
+    * todo_train_blocks_priority — 24 priority train blocks P1..P4 (outline only).
+- Promotes train_polygons_pilot to the top layer (editable) and hides test layers by default
+  (to focus on additional polygon labeling; easily re-enabled via checkbox).
+- Uses a nearly transparent Selection Color (alpha=20 of 255).
+
+[RU]
+Создание проекта QGIS v4 (chornohora_labeling_v4.qgz) без перезаписи v1/v2/v3.
 
 Отличия v4 от chornohora_labeling.qgz:
 - Сверху добавлены два Read-Only слоя ориентиров (строго без утечек ML/S2/ESA/test):
@@ -147,7 +158,10 @@ def _apply_simple_labels(
 
 
 def _outline_only_fill_symbol(color_hex: str, width_mm: float, line_style: str = "solid") -> QgsFillSymbol:
-    """Полигональный символ строго из контура (Outline: Simple Line) без заливки внутри."""
+    """Return an outline-only polygon symbol (Simple Line) with no interior fill.
+
+    [RU] Полигональный символ строго из контура (Outline: Simple Line) без заливки внутри.
+    """
     sym = QgsFillSymbol()
     line_layer = QgsSimpleLineSymbolLayer(QColor(color_hex), width_mm)
     line_layer.setWidthUnit(QgsUnitTypes.RenderUnit.RenderMillimeters)
@@ -159,7 +173,10 @@ def _outline_only_fill_symbol(color_hex: str, width_mm: float, line_style: str =
 
 
 def _hollow_marker(shape_name: str, color_hex: str, size_mm: float = 5.2, width_mm: float = 0.85) -> QgsMarkerSymbol:
-    """Полый маркер без заливки — спутниковый снимок в центре точки остаётся полностью открыт."""
+    """Return a hollow marker without fill so satellite imagery stays unobstructed at the center.
+
+    [RU] Полый маркер без заливки — спутниковый снимок в центре точки остаётся полностью открыт.
+    """
     return QgsMarkerSymbol.createSimple(
         {
             "name": shape_name,
@@ -178,22 +195,22 @@ def style_todo_pins(layer: QgsVectorLayer) -> None:
         QgsRendererCategory(
             "HN_meadow",
             _hollow_marker("diamond", "#00e5ff", size_mm=5.4, width_mm=0.9),
-            "1. Полонина/черничник 1580–1850 м (HN-01..05)",
+            "1. Meadow/bilberry 1580–1850 m (HN-01..05)",
         ),
         QgsRendererCategory(
             "HN_spruce",
             _hollow_marker("square", "#76ff03", size_mm=5.2, width_mm=0.9),
-            "2. Верхний ельник 1490–1565 м (HN-06..10)",
+            "2. Upper spruce 1490–1565 m (HN-06..10)",
         ),
         QgsRendererCategory(
             "HN_scree",
             _hollow_marker("triangle", "#ffd600", size_mm=5.8, width_mm=0.9),
-            "3. Осыпи >=1680 м (HN-11..15)",
+            "3. Scree >=1680 m (HN-11..15)",
         ),
         QgsRendererCategory(
             "ZHEREP",
             _hollow_marker("circle", "#ff00e5", size_mm=5.2, width_mm=0.85),
-            "4. Жереп 1540–1760 м (ZH-01..40)",
+            "4. Dwarf pine / zherep 1540–1760 m (ZH-01..40)",
         ),
     ]
     layer.setRenderer(QgsCategorizedSymbolRenderer("target_group", categories))
@@ -214,22 +231,22 @@ def style_todo_blocks(layer: QgsVectorLayer) -> None:
         QgsRendererCategory(
             "P1_personal_gpx",
             _outline_only_fill_symbol("#ff00e5", 1.1),
-            "P1: Пустой блок + твой GPX",
+            "P1: Empty block + personal GPX",
         ),
         QgsRendererCategory(
             "P2_osm_gpx",
             _outline_only_fill_symbol("#ff9100", 0.9),
-            "P2: Пустой блок + OSM GPX",
+            "P2: Empty block + OSM GPX",
         ),
         QgsRendererCategory(
             "P3_empty_subalpine",
             _outline_only_fill_symbol("#00e5ff", 0.8),
-            "P3: Крупный пустой субальпийский блок",
+            "P3: Large empty subalpine block",
         ),
         QgsRendererCategory(
             "P4_low_count",
             _outline_only_fill_symbol("#d500f9", 0.7, line_style="dash"),
-            "P4: Мало жерепа (1 полигон)",
+            "P4: Low zherep count (1 polygon)",
         ),
     ]
     layer.setRenderer(QgsCategorizedSymbolRenderer("priority", categories))
@@ -258,12 +275,15 @@ def style_test_subgrid(layer: QgsVectorLayer) -> None:
 
 
 def style_test_cells(layer: QgsVectorLayer) -> None:
-    """Чистые прозрачные рамки без заливки + динамические подписи снаружи центра."""
+    """Apply outline-only transparent frames and dynamic labels offset from cell centers.
+
+    [RU] Чистые прозрачные рамки без заливки + динамические подписи снаружи центра.
+    """
     root_rule = QgsRuleBasedRenderer.Rule(None)
     rules = [
-        ("Не размечено (-1)", '"zherep_hits_0_to_9" < 0', "#ffea00", 0.9),
-        ("Жереп (>= 5/9)", '"zherep_hits_0_to_9" >= 5', "#ff5722", 0.8),
-        ("Фон / не жереп (0..4/9)", '"zherep_hits_0_to_9" >= 0 AND "zherep_hits_0_to_9" < 5', "#29b6f6", 0.8),
+        ("Unlabeled (-1)", '"zherep_hits_0_to_9" < 0', "#ffea00", 0.9),
+        ("Dwarf pine / zherep (>= 5/9)", '"zherep_hits_0_to_9" >= 5', "#ff5722", 0.8),
+        ("Background / non-zherep (0..4/9)", '"zherep_hits_0_to_9" >= 0 AND "zherep_hits_0_to_9" < 5', "#29b6f6", 0.8),
     ]
     for label, expr, color_hex, width_mm in rules:
         sym = _outline_only_fill_symbol(color_hex, width_mm)
@@ -325,7 +345,7 @@ def style_train_pilot(layer: QgsVectorLayer) -> None:
                     "outline_width_unit": "MM",
                 }
             ),
-            "1 — Жереп (Pinus mugo)",
+            "1 — Dwarf pine / zherep (Pinus mugo)",
         ),
         QgsRendererCategory(
             2,
@@ -337,7 +357,7 @@ def style_train_pilot(layer: QgsVectorLayer) -> None:
                     "outline_width_unit": "MM",
                 }
             ),
-            "2 — Зелёная ольха (Alnus)",
+            "2 — Green alder (Alnus)",
         ),
         QgsRendererCategory(
             0,
@@ -349,7 +369,7 @@ def style_train_pilot(layer: QgsVectorLayer) -> None:
                     "outline_width_unit": "MM",
                 }
             ),
-            "0 — Фон / hard negative",
+            "0 — Background / hard negative",
         ),
         QgsRendererCategory(
             "",
@@ -361,7 +381,7 @@ def style_train_pilot(layer: QgsVectorLayer) -> None:
                     "outline_width_unit": "MM",
                 }
             ),
-            "Не задано",
+            "Unassigned",
         ),
     ]
     layer.setRenderer(QgsCategorizedSymbolRenderer("class_id", categories))
@@ -371,9 +391,9 @@ def style_train_pilot(layer: QgsVectorLayer) -> None:
         layer,
         "class_id",
         [
-            ("1 — Жереп (Pinus mugo)", 1),
-            ("2 — Зелёная ольха (Alnus)", 2),
-            ("0 — Фон / hard negative", 0),
+            ("1 — Dwarf pine / zherep (Pinus mugo)", 1),
+            ("2 — Green alder (Alnus)", 2),
+            ("0 — Background / hard negative", 0),
         ],
     )
     _set_value_map(
@@ -403,8 +423,8 @@ def style_train_pilot(layer: QgsVectorLayer) -> None:
 
 def style_spatial_blocks(layer: QgsVectorLayer) -> None:
     categories = [
-        QgsRendererCategory("train", _outline_only_fill_symbol("#00e676", 0.55), "Train — полигоны здесь"),
-        QgsRendererCategory("test", _outline_only_fill_symbol("#ff1744", 0.85), "Test — слепые ячейки здесь (НЕ полигоны!)"),
+        QgsRendererCategory("train", _outline_only_fill_symbol("#00e676", 0.55), "Train — draw polygons here"),
+        QgsRendererCategory("test", _outline_only_fill_symbol("#ff1744", 0.85), "Test — blind test cells here (NO polygons!)"),
     ]
     layer.setRenderer(QgsCategorizedSymbolRenderer("split", categories))
 
@@ -437,7 +457,7 @@ def style_personal_gpx(layer: QgsVectorLayer) -> None:
                     "line_width_unit": "MM",
                 }
             ),
-            "Летние походы (22 трека)",
+            "Summer hikes (22 tracks)",
         ),
         QgsRendererCategory(
             "winter",
@@ -449,7 +469,7 @@ def style_personal_gpx(layer: QgsVectorLayer) -> None:
                     "line_width_unit": "MM",
                 }
             ),
-            "Зимние походы (2 трека, вне летнего домена)",
+            "Winter hikes (2 tracks, outside summer domain)",
         ),
     ]
     layer.setRenderer(QgsCategorizedSymbolRenderer("season", categories))
@@ -467,7 +487,7 @@ def style_offtrail_gpx(layer: QgsVectorLayer) -> None:
                     "line_width_unit": "MM",
                 }
             ),
-            "Личные off-trail (>=300 м)",
+            "Personal off-trail (>=300 m)",
         ),
         QgsRendererCategory(
             "osm_public",
@@ -478,13 +498,13 @@ def style_offtrail_gpx(layer: QgsVectorLayer) -> None:
                     "line_width_unit": "MM",
                 }
             ),
-            "OSM public off-trail (>=2019, >=300 м)",
+            "OSM public off-trail (>=2019, >=300 m)",
         ),
     ]
     layer.setRenderer(QgsCategorizedSymbolRenderer("source", categories))
     _apply_simple_labels(
         layer,
-        "\"seg_id\" || ' (' || to_int(\"length_m\") || ' м)'",
+        "\"seg_id\" || ' (' || to_int(\"length_m\") || ' m)'",
         color="#76ff03",
         size_pt=8.5,
         bold=True,
@@ -561,12 +581,12 @@ def style_elevation_contours(layer: QgsVectorLayer) -> None:
                 "line_width_unit": "MM",
             }
         )
-        categories.append(QgsRendererCategory(float(elev), sym, f"{elev} м"))
+        categories.append(QgsRendererCategory(float(elev), sym, f"{elev} m"))
     layer.setRenderer(QgsCategorizedSymbolRenderer("elev_m", categories))
     layer.setOpacity(0.85)
     _apply_simple_labels(
         layer,
-        "to_int(\"elev_m\") || ' м'",
+        "to_int(\"elev_m\") || ' m'",
         color="#ffe082",
         size_pt=8.0,
         buffer_mm=0.7,
@@ -580,11 +600,11 @@ def style_elevation_dem(layer: QgsRasterLayer) -> None:
     ramp.setColorRampType(QgsColorRampShader.Type.Linear)
     ramp.setColorRampItemList(
         [
-            QgsColorRampShader.ColorRampItem(1200.0, QColor(27, 94, 32, 0), "1200 м"),
-            QgsColorRampShader.ColorRampItem(1450.0, QColor("#66bb6a"), "1450 м"),
-            QgsColorRampShader.ColorRampItem(1650.0, QColor("#ffee58"), "1650 м"),
-            QgsColorRampShader.ColorRampItem(1850.0, QColor("#ff7043"), "1850 м"),
-            QgsColorRampShader.ColorRampItem(2050.0, QColor("#ffffff"), "2050 м"),
+            QgsColorRampShader.ColorRampItem(1200.0, QColor(27, 94, 32, 0), "1200 m"),
+            QgsColorRampShader.ColorRampItem(1450.0, QColor("#66bb6a"), "1450 m"),
+            QgsColorRampShader.ColorRampItem(1650.0, QColor("#ffee58"), "1650 m"),
+            QgsColorRampShader.ColorRampItem(1850.0, QColor("#ff7043"), "1850 m"),
+            QgsColorRampShader.ColorRampItem(2050.0, QColor("#ffffff"), "2050 m"),
         ]
     )
     shader = QgsRasterShader()
@@ -597,7 +617,7 @@ def style_elevation_dem(layer: QgsRasterLayer) -> None:
 def build_project() -> None:
     crs = QgsCoordinateReferenceSystem(TARGET_CRS)
     if not crs.isValid():
-        raise RuntimeError(f"Не удалось инициализировать CRS {TARGET_CRS}")
+        raise RuntimeError(f"Failed to initialize CRS {TARGET_CRS}")
 
     project = QgsProject.instance()
     project.clear()
@@ -605,7 +625,8 @@ def build_project() -> None:
     if hasattr(Qgis, "FilePathType") and hasattr(project, "setFilePathStorage"):
         project.setFilePathStorage(Qgis.FilePathType.Relative)
 
-    # Почти полностью прозрачный цвет выделения: при выборе строки в таблице спутник виден на 100%!
+    # Nearly transparent selection color so satellite imagery remains 100% visible on row select.
+    # [RU] Почти полностью прозрачный цвет выделения: при выборе строки в таблице спутник виден на 100%!
     project.setSelectionColor(QColor(0, 255, 255, 20))
 
     extent_rect = QgsReferencedRectangle(QgsRectangle(*CHORNOHORA_EXTENT), crs)
@@ -657,7 +678,7 @@ def build_project() -> None:
 
         if not layer.isValid():
             err = layer.error().message() if hasattr(layer, "error") else "unknown error"
-            raise RuntimeError(f"Слой '{name}' невалиден ({provider}): {err}")
+            raise RuntimeError(f"Layer '{name}' is invalid ({provider}): {err}")
 
         if styler is not None:
             styler(layer)
@@ -672,8 +693,8 @@ def build_project() -> None:
         print(f"[LAYER] {name:<27s} | checked={str(checked):<5s} | ro={str(ro_flag):<5s} | crs={layer.crs().authid()}")
 
     if not project.write(str(PROJECT_QGZ)):
-        raise RuntimeError(f"Не удалось сохранить проект QGIS в {PROJECT_QGZ}: {project.error()}")
-    print(f"[OK] Проект QGIS v4 сохранён: {PROJECT_QGZ} | слоёв={len(layer_specs)} | selectionColor alpha={project.selectionColor().alpha()}")
+        raise RuntimeError(f"Failed to save QGIS project to {PROJECT_QGZ}: {project.error()}")
+    print(f"[OK] QGIS project v4 saved: {PROJECT_QGZ} | layers={len(layer_specs)} | selectionColor alpha={project.selectionColor().alpha()}")
 
 
 def main() -> None:

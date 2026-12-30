@@ -1,12 +1,31 @@
-"""Пилотный тест на сигнал (Недели 1–2): проверка гипотезы H2 строго на train-блоках.
+"""Null-signal pilot test (Weeks 1–2): testing hypothesis H2 strictly on train blocks.
+
+Verifies:
+1. Strict isolation from test blocks (0 intersections; test_cells are never read).
+2. Filtering polygons/pixels strictly inside green train blocks and the subalpine belt mask (h >= 1200 m).
+3. Comparison of inner buffers -15 m (half-pixel) and -30 m (full pixel) with pseudoreplication control
+   (per-polygon pixel cap).
+4. Spatial StratifiedGroupKFold CV over 2x2 km blocks (vs Random StratifiedKFold CV):
+   - Ablation (FABDEM -> S2 summer mean -> S2 summer + FABDEM -> + 10m std -> + S2 autumn)
+     plus pure S2 without terrain.
+5. Diagnostics of the hardest pair (pinus_mugo vs spruce, where ESA Tree ~ 1.0) and analysis of
+   high-elevation/misclassified polygons.
+6. When green alder (Alnus alnobetula, class_id == 2) polygons are present, comparing
+   alnus -> 1 vs alnus -> 0 mappings.
+
+[RU]
+Пилотный тест на сигнал (Недели 1–2): проверка гипотезы H2 строго на train-блоках.
 
 Проверяет:
 1. Строгую изоляцию от test-блоков (0 пересечений, test_cells не читаются вообще).
 2. Фильтрацию полигонов/пикселей строго внутрь зелёных train-блоков и субальпийской маски (h >= 1200 м).
-3. Сравнение внутренних буферов -15 м (полпикселя) и -30 м (целый пиксель) с контролем псевдоповторов (лимит пикселей на полигон).
+3. Сравнение внутренних буферов -15 м (полпикселя) и -30 м (целый пиксель) с контролем псевдоповторов
+   (лимит пикселей на полигон).
 4. Spatial StratifiedGroupKFold CV по 2x2 км блокам (vs Random StratifiedKFold CV):
-   - Ablation (FABDEM -> S2 лето mean -> S2 лето + FABDEM -> + 10м std -> + S2 осень) + чистый S2 без рельефа.
-5. Диагностику самой сложной пары (pinus_mugo vs spruce, где ESA Tree ~ 1.0) и разбор высокогорных/ошибочных полигонов.
+   - Ablation (FABDEM -> S2 лето mean -> S2 лето + FABDEM -> + 10м std -> + S2 осень)
+     + чистый S2 без рельефа.
+5. Диагностику самой сложной пары (pinus_mugo vs spruce, где ESA Tree ~ 1.0) и разбор
+   высокогорных/ошибочных полигонов.
 6. При наличии полигонов alnus (class_id == 2) — сравнение вариантов alnus -> 1 vs alnus -> 0.
 """
 
@@ -53,7 +72,8 @@ MAX_PX_PER_POLY = 30
 SUBALPINE_MIN_M = 1200.0
 N_SPLITS = 5
 
-# Наборы признаков строго по SPEC_v3.md и .agents/rules/gis-ml-pipeline.md (clear_obs исключён из ML!)
+# Feature sets strictly per SPEC_v3.md and .agents/rules/gis-ml-pipeline.md (clear_obs excluded from ML!).
+# [RU] Наборы признаков строго по SPEC_v3.md и .agents/rules/gis-ml-pipeline.md (clear_obs исключён из ML!)
 FABDEM_COLS = ["dem", "slope_deg", "aspect_sin", "aspect_cos", "cos_i"]
 FABDEM_NO_DEM_COLS = ["slope_deg", "aspect_sin", "aspect_cos", "cos_i"]
 
@@ -66,12 +86,12 @@ S2_AUTUMN_COLS = ["NDVI_aut_mean", "NDMI_aut_mean", "dNDVI", "dNDMI"]
 S2_ALL_COLS = S2_SUM_MEAN_COLS + S2_STD_10M_COLS + S2_AUTUMN_COLS
 
 ABLATION_SETS: list[tuple[str, list[str]]] = [
-    ("1. Только FABDEM", FABDEM_COLS),
-    ("2. S2 лето (mean)", S2_SUM_MEAN_COLS),
-    ("3. S2 лето (mean) + FABDEM", S2_SUM_MEAN_COLS + FABDEM_COLS),
-    ("4. + 10м std", S2_SUM_MEAN_COLS + FABDEM_COLS + S2_STD_10M_COLS),
-    ("5. + S2 осень (полный)", S2_SUM_MEAN_COLS + FABDEM_COLS + S2_STD_10M_COLS + S2_AUTUMN_COLS),
-    ("6. Только S2 (без FABDEM)", S2_ALL_COLS),
+    ("1. FABDEM only", FABDEM_COLS),
+    ("2. S2 summer (mean)", S2_SUM_MEAN_COLS),
+    ("3. S2 summer (mean) + FABDEM", S2_SUM_MEAN_COLS + FABDEM_COLS),
+    ("4. + 10m std", S2_SUM_MEAN_COLS + FABDEM_COLS + S2_STD_10M_COLS),
+    ("5. + S2 autumn (full)", S2_SUM_MEAN_COLS + FABDEM_COLS + S2_STD_10M_COLS + S2_AUTUMN_COLS),
+    ("6. S2 only (no FABDEM)", S2_ALL_COLS),
 ]
 
 
@@ -102,29 +122,31 @@ def load_feature_rasters() -> tuple[dict[str, np.ndarray], rasterio.Affine, tupl
         features[k] = derivs[k].astype(np.float32)
 
     with rasterio.open(S2_TIF) as src:
-        assert src.crs == dem_crs and src.transform == transform and src.shape == shape, "Сетка S2 не совпадает с DEM!"
+        assert src.crs == dem_crs and src.transform == transform and src.shape == shape, "S2 grid does not match DEM!"
         for idx, desc in enumerate(src.descriptions, start=1):
             if desc:
                 features[desc] = src.read(idx).astype(np.float32)
 
-    # Осенние фенологические дельты (clear_obs оставляем только для диагностики, НЕ в ML)
+    # Autumn phenological deltas (keep clear_obs for diagnostics only, NOT as an ML feature).
+    # [RU] Осенние фенологические дельты (clear_obs оставляем только для диагностики, НЕ в ML)
     features["dNDVI"] = features["NDVI_aut_mean"] - features["NDVI_sum_mean"]
     features["dNDMI"] = features["NDMI_aut_mean"] - features["NDMI_sum_mean"]
 
     with rasterio.open(ESA_TIF) as src:
-        assert src.crs == dem_crs and src.transform == transform and src.shape == shape, "Сетка ESA не совпадает с DEM!"
+        assert src.crs == dem_crs and src.transform == transform and src.shape == shape, "ESA grid does not match DEM!"
         es_desc = list(src.descriptions)
         features["esa_frac_10"] = src.read(es_desc.index("esa_frac_10") + 1).astype(np.float32)
         features["esa_frac_20"] = src.read(es_desc.index("esa_frac_20") + 1).astype(np.float32)
         features["esa_frac_30"] = src.read(es_desc.index("esa_frac_30") + 1).astype(np.float32)
 
-    # Проверка наличия всех нужных ML-признаков и отсутствия NaN
+    # Verify all required ML features are present and free of NaNs.
+    # [RU] Проверка наличия всех нужных ML-признаков и отсутствия NaN
     required = set(FABDEM_COLS + S2_ALL_COLS + ["clear_obs"])
     missing = required - set(features.keys())
-    assert not missing, f"Отсутствуют каналы: {missing}"
-    assert "clear_obs" not in FABDEM_COLS and "clear_obs" not in S2_ALL_COLS, "clear_obs нельзя подавать в ML!"
+    assert not missing, f"Missing bands: {missing}"
+    assert "clear_obs" not in FABDEM_COLS and "clear_obs" not in S2_ALL_COLS, "clear_obs must not be passed to ML!"
     for k in required:
-        assert not np.isnan(features[k]).any(), f"Обнаружены NaN в слое {k}"
+        assert not np.isnan(features[k]).any(), f"NaN values detected in layer {k}"
 
     return features, transform, shape
 
@@ -139,16 +161,21 @@ def extract_dataset(
     max_px_per_poly: int | None = MAX_PX_PER_POLY,
     seed: int = SEED,
 ) -> tuple[pd.DataFrame, list[int]]:
-    """Извлекает пиксели внутри train-блоков и субальпики (h >= 1200 м) с буфером и лимитом на полигон."""
+    """Extract subalpine (h >= 1200 m) train-block pixels with inner buffer and per-polygon cap.
+
+    [RU] Извлекает пиксели внутри train-блоков и субальпики (h >= 1200 м) с буфером и лимитом на полигон.
+    """
     train_blocks = blocks[blocks["split"] == "train"]
     test_blocks = blocks[blocks["split"] == "test"]
     test_union = unary_union(test_blocks.geometry)
 
-    # Жёсткая проверка на отсутствие утечек в test-блоки
+    # Strict check against leakage into test blocks.
+    # [RU] Жёсткая проверка на отсутствие утечек в test-блоки
     leaking = [int(r["fid"]) for _, r in polys.iterrows() if r.geometry.intersects(test_union)]
-    assert not leaking, f"УТЕЧКА! Полигоны пересекаются с красными test-блоками: fids={leaking}"
+    assert not leaking, f"LEAKAGE! Polygons intersect red test blocks: fids={leaking}"
 
-    # Растр block_id для train-блоков (-1 вне train)
+    # Block ID raster for train blocks (-1 outside train).
+    # [RU] Растр block_id для train-блоков (-1 вне train)
     block_id_raster = np.full(shape, -1, dtype=np.int32)
     for _, b in train_blocks.iterrows():
         block_id_raster[int(b.r0):int(b.r1), int(b.c0):int(b.c1)] = int(b["block_id"])
@@ -181,12 +208,14 @@ def extract_dataset(
             dropped_fids.append(fid)
             continue
 
-        # Контроль псевдоповторов: лимит пикселей на один полигон
+        # Pseudoreplication control: cap the number of pixels per polygon.
+        # [RU] Контроль псевдоповторов: лимит пикселей на один полигон
         if max_px_per_poly is not None and len(rr) > max_px_per_poly:
             sel = rng.choice(len(rr), size=max_px_per_poly, replace=False)
             rr, cc = rr[sel], cc[sel]
 
-        # Защита: все пиксели должны принадлежать train-блокам
+        # Safeguard: all pixels must belong to train blocks.
+        # [RU] Защита: все пиксели должны принадлежать train-блокам
         b_ids = block_id_raster[rr, cc]
         assert (b_ids >= 0).all()
 
@@ -239,12 +268,13 @@ def evaluate_cv(
     groups = df["block_id"].to_numpy()
     sw = df["poly_weight"].to_numpy() if use_poly_weights else None
 
-    # Адаптивное число фолдов, если мало уникальных блоков с положительным/отрицательным классом
+    # Adapt fold count when few unique blocks contain positive or negative samples.
+    # [RU] Адаптивное число фолдов, если мало уникальных блоков с положительным/отрицательным классом
     pos_blocks = len(np.unique(groups[y == 1]))
     neg_blocks = len(np.unique(groups[y == 0]))
     eff_splits = min(n_splits, pos_blocks, neg_blocks) if spatial else n_splits
     if eff_splits < 2:
-        raise ValueError(f"Слишком мало блоков для CV: pos_blocks={pos_blocks}, neg_blocks={neg_blocks}")
+        raise ValueError(f"Too few blocks for CV: pos_blocks={pos_blocks}, neg_blocks={neg_blocks}")
 
     if spatial:
         splitter = StratifiedGroupKFold(n_splits=eff_splits)
@@ -259,7 +289,8 @@ def evaluate_cv(
 
     for tr_idx, va_idx in splits:
         if spatial:
-            # Жёсткий инвариант: ни один пространственный блок не пересекается между train и val
+            # Strict invariant: no spatial block overlaps between train and val folds.
+            # [RU] Жёсткий инвариант: ни один пространственный блок не пересекается между train и val
             assert len(set(groups[tr_idx]).intersection(set(groups[va_idx]))) == 0
 
         clf = make_rf() if model_kind == "rf" else make_logreg()
@@ -283,7 +314,8 @@ def evaluate_cv(
     assert not np.isnan(oof_prob).any()
     oof_pred = (oof_prob >= 0.5).astype(int)
 
-    # Полигональная агрегация (средняя вероятность по полигону — устойчиво к разным размерам полигонов)
+    # Polygon-level aggregation (mean probability per polygon, robust to varying polygon sizes).
+    # [RU] Полигональная агрегация (средняя вероятность по полигону — устойчиво к разным размерам полигонов)
     tmp = pd.DataFrame({"fid": df["fid"].to_numpy(), "y": y, "prob": oof_prob})
     poly_df = tmp.groupby("fid", as_index=False).agg(y=("y", "first"), prob=("prob", "mean"))
     poly_pr = average_precision_score(poly_df["y"], poly_df["prob"])
@@ -324,8 +356,8 @@ def run_ablation_suite(
     print(f"\n{'=' * 95}")
     print(f"{title}")
     print(
-        f"Пиксели: {len(df)} (pos={n_pos_px} [{y.mean():.1%}], neg={n_neg_px}) | "
-        f"Полигоны: pos={n_pos_poly}, neg={n_neg_poly} | Блоки: pos={n_pos_blk}, neg={n_neg_blk}"
+        f"Pixels: {len(df)} (pos={n_pos_px} [{y.mean():.1%}], neg={n_neg_px}) | "
+        f"Polygons: pos={n_pos_poly}, neg={n_neg_poly} | Blocks: pos={n_pos_blk}, neg={n_neg_blk}"
     )
     print(f"{'=' * 95}")
 
@@ -335,7 +367,7 @@ def run_ablation_suite(
         res_sp = evaluate_cv(df, y, cols, spatial=True, model_kind="rf")
         results[name] = res_sp
         rec = {
-            "Набор признаков": name,
+            "Feature set": name,
             "k": len(cols),
             "Sp PR-AUC": round(res_sp["pr_auc"], 3),
             "Sp ROC-AUC": round(res_sp["roc_auc"], 3),
@@ -351,11 +383,12 @@ def run_ablation_suite(
             rec["Rnd ROC"] = round(res_rnd["roc_auc"], 3)
         rows.append(rec)
 
-    # Быстрый линейный контроль (LogReg на полном S2 без FABDEM и на полном наборе)
-    for lr_name, cols in [("LogReg: Только S2", S2_ALL_COLS), ("LogReg: Полный (S2+DEM)", FABDEM_COLS + S2_ALL_COLS)]:
+    # Fast linear baseline check (LogReg on full S2 without FABDEM and on full feature set).
+    # [RU] Быстрый линейный контроль (LogReg на полном S2 без FABDEM и на полном наборе)
+    for lr_name, cols in [("LogReg: S2 only", S2_ALL_COLS), ("LogReg: Full (S2+DEM)", FABDEM_COLS + S2_ALL_COLS)]:
         res_lr = evaluate_cv(df, y, cols, spatial=True, model_kind="logreg")
         rec = {
-            "Набор признаков": lr_name,
+            "Feature set": lr_name,
             "k": len(cols),
             "Sp PR-AUC": round(res_lr["pr_auc"], 3),
             "Sp ROC-AUC": round(res_lr["roc_auc"], 3),
@@ -375,19 +408,19 @@ def run_ablation_suite(
     print(res_df.to_string(index=False))
 
     if show_importances:
-        full_key = "5. + S2 осень (полный)"
-        s2_key = "6. Только S2 (без FABDEM)"
+        full_key = "5. + S2 autumn (full)"
+        s2_key = "6. S2 only (no FABDEM)"
         for key, cols in ((full_key, dict(ABLATION_SETS)[full_key]), (s2_key, dict(ABLATION_SETS)[s2_key])):
             imp = results[key]["importances"]
             top = sorted(zip(cols, imp), key=lambda x: x[1], reverse=True)[:10]
             top_str = ", ".join(f"{c}={v:.3f}" for c, v in top)
-            print(f"  Top-10 признаков [{key}]: {top_str}")
+            print(f"  Top-10 features [{key}]: {top_str}")
 
     return results
 
 
 def print_spectral_profiles(df: pd.DataFrame) -> None:
-    print("\n=== СПЕКТРАЛЬНЫЕ И РЕЛЬЕФНЫЕ МЕДИАНЫ ПО ПОДТИПАМ (буфер -15 м) ===")
+    print("\n=== SPECTRAL AND TERRAIN MEDIANS BY SUBTYPE (buffer -15 m) ===")
     cols = [
         "dem", "slope_deg", "NDVI_sum_mean", "NDVI_aut_mean", "dNDVI",
         "NDMI_sum_mean", "NDMI_aut_mean", "dNDMI",
@@ -398,14 +431,15 @@ def print_spectral_profiles(df: pd.DataFrame) -> None:
 
 
 def print_error_diagnostics(df: pd.DataFrame, y: np.ndarray, results: dict[str, dict[str, object]]) -> None:
-    print("\n=== РАЗБОР OOF-ВЕРОЯТНОСТЕЙ ПО ПОЛИГОНАМ (FABDEM vs Полный vs Только S2) ===")
+    print("\n=== OOF PROBABILITY BREAKDOWN BY POLYGON (FABDEM vs Full vs S2 only) ===")
     diag = df[["fid", "subtype", "block_id", "dem", "esa_frac_10"]].copy()
     diag["y"] = y
-    diag["p_dem"] = results["1. Только FABDEM"]["oof_prob"]
-    diag["p_full"] = results["5. + S2 осень (полный)"]["oof_prob"]
-    diag["p_s2"] = results["6. Только S2 (без FABDEM)"]["oof_prob"]
+    diag["p_dem"] = results["1. FABDEM only"]["oof_prob"]
+    diag["p_full"] = results["5. + S2 autumn (full)"]["oof_prob"]
+    diag["p_s2"] = results["6. S2 only (no FABDEM)"]["oof_prob"]
 
-    # Сводка по подтипам
+    # Summary by subtype.
+    # [RU] Сводка по подтипам
     sub_sum = diag.groupby("subtype").agg(
         n_px=("y", "count"),
         p_dem_med=("p_dem", "median"),
@@ -417,7 +451,8 @@ def print_error_diagnostics(df: pd.DataFrame, y: np.ndarray, results: dict[str, 
     ).round(3)
     print(sub_sum.to_string())
 
-    # Топ самых сложных полигонов (где p_dem, p_full или p_s2 ошибаются или на грани)
+    # Hardest polygons where p_dem, p_full, or p_s2 misclassify or sit near the decision boundary.
+    # [RU] Топ самых сложных полигонов (где p_dem, p_full или p_s2 ошибаются или на грани)
     poly_diag = diag.groupby(["fid", "subtype", "block_id"], as_index=False).agg(
         n_px=("y", "count"),
         y=("y", "first"),
@@ -436,11 +471,11 @@ def print_error_diagnostics(df: pd.DataFrame, y: np.ndarray, results: dict[str, 
         | ((poly_diag["y"] == 1) & ((poly_diag["p_dem"] <= 0.70) | (poly_diag["p_full"] <= 0.70) | (poly_diag["p_s2"] <= 0.70)))
     ].sort_values(["y", "p_full"], ascending=[True, False])
 
-    print("\nСложные/показательные полигоны (например, высокогорная полонина или верхний ельник):")
+    print("\nHard/representative polygons (e.g., high-elevation meadow or upper spruce):")
     if len(interesting):
         print(interesting.to_string(index=False))
     else:
-        print("  Нет полигонов в пограничной зоне.")
+        print("  No polygons in the boundary zone.")
 
 
 def main() -> None:
@@ -454,25 +489,26 @@ def main() -> None:
 
     features, transform, shape = load_feature_rasters()
 
-    print("=== ПИЛОТНЫЙ ТЕСТ СИГНАЛА (H2: FABDEM vs Sentinel-2) ===")
-    print(f"Источник разметки: {PILOT_GPKG.name} ({len(polys)} полигонов)")
-    print(f"Лимит пикселей на полигон: {MAX_PX_PER_POLY} | Порог субальпики: h >= {SUBALPINE_MIN_M:.0f} м")
-    print("[OK] Проверка утечек: test_cells не загружаются; пересечения полигонов с test-блоками проверяются жёстким assert.")
+    print("=== SIGNAL PILOT TEST (H2: FABDEM vs Sentinel-2) ===")
+    print(f"Label source: {PILOT_GPKG.name} ({len(polys)} polygons)")
+    print(f"Max pixels per polygon: {MAX_PX_PER_POLY} | Subalpine threshold: h >= {SUBALPINE_MIN_M:.0f} m")
+    print("[OK] Leakage check: test_cells are not loaded; polygon intersections with test blocks are enforced by assert.")
 
     has_alnus = int((polys["class_id"] == 2).sum())
-    print(f"Полигонов alnus (class_id == 2): {has_alnus}")
+    print(f"Alnus polygons (class_id == 2): {has_alnus}")
 
-    # 1. Основной прогон на буферах -15 м и -30 м
+    # 1. Main run comparing -15 m and -30 m inner buffers.
+    # [RU] 1. Основной прогон на буферах -15 м и -30 м
     datasets: dict[float, pd.DataFrame] = {}
     for buf in (-15.0, -30.0):
         df_buf, dropped = extract_dataset(polys, blocks, features, transform, shape, buffer_m=buf)
         datasets[buf] = df_buf
         print(
-            f"\n[Буфер {buf:+.0f} м] Извлечено {len(df_buf)} пикс. из {df_buf['fid'].nunique()} полигонов "
-            f"({df_buf['block_id'].nunique()} train-блоков); отфильтровано полигонов: {len(dropped)} {dropped}"
+            f"\n[Buffer {buf:+.0f} m] Extracted {len(df_buf)} px from {df_buf['fid'].nunique()} polygons "
+            f"({df_buf['block_id'].nunique()} train blocks); filtered out polygons: {len(dropped)} {dropped}"
         )
         print(
-            f"  clear_obs (только диагностика, не в ML): min={df_buf['clear_obs'].min():.0f}, "
+            f"  clear_obs (diagnostics only, excluded from ML): min={df_buf['clear_obs'].min():.0f}, "
             f"p50={df_buf['clear_obs'].median():.0f}, max={df_buf['clear_obs'].max():.0f}"
         )
 
@@ -483,17 +519,17 @@ def main() -> None:
 
     if has_alnus > 0:
         variants = [
-            ("alnus -> 1 (включена в стланик)", lambda cid: (cid >= 1).astype(int)),
+            ("alnus -> 1 (included in krummholz)", lambda cid: (cid >= 1).astype(int)),
             ("alnus -> 0 (hard negative)", lambda cid: (cid == 1).astype(int)),
         ]
     else:
-        print("\n[INFO] Полигонов alnus пока 0 — сравнение alnus->1 vs alnus->0 запустится автоматически при их добавлении.")
-        variants = [("pinus_mugo (1) vs фон (0)", lambda cid: (cid == 1).astype(int))]
+        print("\n[INFO] 0 alnus polygons so far — alnus->1 vs alnus->0 comparison will run automatically once added.")
+        variants = [("pinus_mugo (1) vs background (0)", lambda cid: (cid == 1).astype(int))]
 
     for v_name, target_fn in variants:
         y15 = target_fn(df15["class_id"].to_numpy())
         res15 = run_ablation_suite(
-            f"БУФЕР -15 м | {v_name} | Spatial StratifiedGroupKFold vs Random KFold",
+            f"BUFFER -15 m | {v_name} | Spatial StratifiedGroupKFold vs Random KFold",
             df15,
             y15,
             show_random_cv=True,
@@ -503,24 +539,25 @@ def main() -> None:
 
         y30 = target_fn(df30["class_id"].to_numpy())
         run_ablation_suite(
-            f"БУФЕР -30 м | {v_name} | Spatial StratifiedGroupKFold vs Random KFold",
+            f"BUFFER -30 m | {v_name} | Spatial StratifiedGroupKFold vs Random KFold",
             df30,
             y30,
             show_random_cv=True,
             show_importances=False,
         )
 
-    # 2. Проверка с весами 1/n_poly (равный вес каждого полигона, буфер -15 м)
+    # 2. Equal-polygon-weight check (1/n_poly sample weights, -15 m buffer).
+    # [RU] 2. Проверка с весами 1/n_poly (равный вес каждого полигона, буфер -15 м)
     y15_base = (df15["class_id"].to_numpy() == 1).astype(int)
     print(f"\n{'=' * 95}")
-    print("КОНТРОЛЬ ВЕСОВ 1/n_poly (равный вес полигона, буфер -15 м, Spatial CV)")
+    print("1/n_poly WEIGHT CHECK (equal polygon weight, buffer -15 m, Spatial CV)")
     print(f"{'=' * 95}")
     w_rows = []
     for name, cols in ABLATION_SETS:
         rw = evaluate_cv(df15, y15_base, cols, spatial=True, model_kind="rf", use_poly_weights=True)
         w_rows.append(
             {
-                "Набор признаков": name,
+                "Feature set": name,
                 "Sp PR-AUC": round(rw["pr_auc"], 3),
                 "Sp ROC-AUC": round(rw["roc_auc"], 3),
                 "Poly PR": round(rw["poly_pr_auc"], 3),
@@ -530,24 +567,26 @@ def main() -> None:
         )
     print(pd.DataFrame(w_rows).to_string(index=False))
 
-    # 3. КРИТИЧЕСКАЯ ДИАГНОСТИКА: pinus_mugo vs spruce (оба имеют ESA Tree ~ 1.0!)
+    # 3. CRITICAL DIAGNOSTIC: dwarf pine (pinus_mugo) vs spruce forest (both have ESA Tree ~ 1.0!).
+    # [RU] 3. КРИТИЧЕСКАЯ ДИАГНОСТИКА: pinus_mugo vs spruce (оба имеют ESA Tree ~ 1.0!)
     df_ps = df15[df15["subtype"].isin(["pinus_mugo", "spruce"])].reset_index(drop=True)
     y_ps = (df_ps["subtype"] == "pinus_mugo").astype(int).to_numpy()
     if df_ps.loc[y_ps == 0, "block_id"].nunique() >= 2:
         run_ablation_suite(
-            "КЛЮЧЕВАЯ ДИАГНОСТИКА: pinus_mugo vs spruce (оба — ESA Tree = 1.0, буфер -15 м)",
+            "KEY DIAGNOSTIC: pinus_mugo vs spruce (both ESA Tree = 1.0, buffer -15 m)",
             df_ps,
             y_ps,
             show_random_cv=False,
             show_importances=True,
         )
 
-    # 4. Диагностика: pinus_mugo vs meadow
+    # 4. Diagnostic: dwarf pine (pinus_mugo) vs subalpine meadow (polonyna).
+    # [RU] 4. Диагностика: pinus_mugo vs meadow
     df_pm = df15[df15["subtype"].isin(["pinus_mugo", "meadow"])].reset_index(drop=True)
     y_pm = (df_pm["subtype"] == "pinus_mugo").astype(int).to_numpy()
     if df_pm.loc[y_pm == 0, "block_id"].nunique() >= 2:
         run_ablation_suite(
-            "ДИАГНОСТИКА: pinus_mugo vs meadow (буфер -15 м)",
+            "DIAGNOSTIC: pinus_mugo vs meadow (buffer -15 m)",
             df_pm,
             y_pm,
             show_random_cv=False,

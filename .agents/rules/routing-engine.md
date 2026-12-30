@@ -1,35 +1,37 @@
 ---
 trigger: glob
 globs: "router/**/*.py, app/**/*.py, tests/**/*.py, config/cost_config.yaml"
-description: "Правила ядра маршрутизации Numba A*, модели стоимости, supercover-сглаживания, верификации Дейкстрой и FastAPI-сервиса."
+description: "Rules for the Numba A* routing core, cost model, supercover smoothing, Dijkstra verification, and FastAPI service."
 ---
 
-# Правила движка маршрутизации (SPEC v3)
+# Routing Engine Rules (SPEC v3)
 
-## 1. Разделение данных и весов
-* `data/artifacts/layers_vN.npz` хранит **только примитивы** (`dem`, `slope_max`, `p_zherep`, `unc_ens`, `clear_obs`, `esa_frac[k]`, маски `trail`, `road`, `water`, `major_river`, `lake`, `cliff`, `protected`, `subalpine`, `component_id`, `affine`, `crs`).
-* Веса проходимости и штрафы задаются в `config/cost_config.yaml` (монтируется `:ro` в Docker Compose) и применяются векторизованно при старте сервиса (~10 мс) для построения матрицы сопротивления $\eta(v)$ и 8 направленных массивов стоимости ребра (`float32`).
+**English** | [Русский](../../docs/ru/rules/routing-engine.ru.md)
 
-## 2. Функция стоимости и допустимость A*
-* **Базовая стоимость ребра ($u \to v$):**
+## 1. Data & Weights Decoupling
+* `data/artifacts/layers_vN.npz` stores **primitives only** (`dem`, `slope_max`, `p_zherep`, `unc_ens`, `clear_obs`, `esa_frac[k]`, masks `trail`, `road`, `water`, `major_river`, `lake`, `cliff`, `protected`, `subalpine`, `component_id`, `affine`, `crs`).
+* Traversal weights and penalties are configured in `config/cost_config.yaml` (mounted `:ro` in Docker Compose) and vectorized at service startup (~10 ms) to construct the traversal resistance matrix $\eta(v)$ and 8 directed edge-cost arrays (`float32`).
+
+## 2. Cost Function & A* Admissibility
+* **Base directed edge cost ($u \to v$):**
   $$\eta_{\text{ML}}(v) = (1 - P_{\text{zherep}}(v)) \cdot w_{\text{ESA}}(v) + P_{\text{zherep}}(v) \cdot w_{\text{zherep}}$$
   $$c(u \to v) = \frac{\eta_{uv} \cdot \ell_{uv}}{v_T(S_{uv})} + p_{\text{water}}(v), \quad \eta_{uv} = \frac{\eta_u + \eta_v}{2}$$
-  где $\ell_{uv} \in \{30, 30\sqrt{2}\}\text{ м}$, $S_{uv} = (h_v - h_u)/\ell_{uv}$, $v_T(S) = 6 \cdot e^{-3.5|S + 0.05|}\text{ км/ч}$ (в расчетах приводить к единым единицам СИ: метры, секунды, м/с).
-* **Энтропийный риск (офлайн, Эксперимент №3):** считается через `logaddexp` по откалиброванной вероятности Бернулли $p = P_{\text{zherep}}$ (НЕ по `unc_ens`):
+  where $\ell_{uv} \in \{30, 30\sqrt{2}\}\text{ m}$, $S_{uv} = (h_v - h_u)/\ell_{uv}$, $v_T(S) = 6 \cdot e^{-3.5|S + 0.05|}\text{ km/h}$ (convert to consistent SI units: meters, seconds, m/s).
+* **Entropic risk (offline, Experiment #3):** computed via `logaddexp` from the calibrated Bernoulli probability $p = P_{\text{zherep}}$ (NOT from `unc_ens`):
   $$c_v^\theta = \frac{1}{\theta} \ln\Big[(1 - p)\,e^{\theta t_v w_{\text{ESA}}} + p\,e^{\theta t_v w_{\text{zherep}}}\Big], \quad t_v = \ell_{uv}/v_T(S_{uv})$$
-* **Приоритет троп и дорог OSM:** ячейки `trail` и `road` перекрывают ML/ESA, штраф воды и барьер `slope_max > 35°`, получая $\eta_{\min} = 1.0$.
-* **Нормировка:** `trail = 1.0` ($\eta_{\min} = 1.0$), открытый луг вне тропы `~1.5–1.67` (множитель Тоблера $\times 0.6$), `w_zherep` в `[10, 30]`. Любая ячейка обязана иметь $\eta \ge \eta_{\min} = 1.0$ и $p_{\text{water}} \ge 0$.
+* **OSM Trail & Road Priority:** `trail` and `road` cells override ML/ESA, water penalty, and the `slope_max > 35°` barrier, receiving $\eta_{\min} = 1.0$.
+* **Normalization:** `trail = 1.0` ($\eta_{\min} = 1.0$), off-trail open meadow `~1.5–1.67` (Tobler off-trail factor $\times 0.6$), `w_zherep` in `[10, 30]`. Every cell must satisfy $\eta \ge \eta_{\min} = 1.0$ and $p_{\text{water}} \ge 0$.
 
-## 3. Барьеры, топология 8-графа и сглаживание
-* **Жесткие барьеры ($\infty$):** `cliff` (`all_touched=True`), стоячие озёра `lake` (`natural=water`, `water != 'river'`) и `slope_max > 35°` вне троп/дорог OSM.
-* **Реки и ручьи (`water` и `esa_frac_80`):** легко проходимы в летнюю межень с умеренным конечным штрафом $p_{\text{water}}(v) > 0$ и весом `esa_weights[80]` из `config/cost_config.yaml` (никогда не `inf`). Крупные реки (`major_river`) и ООПТ (`protected`) — только флаги предупреждений в UI.
-* **Запрет диагональных утечек:** диагональный шаг $u \to v$ разрешен только если обе ортогональные смежные ячейки проходимы ($\ne \infty$).
-* **Связность:** предрасчитанные `component_id` (`scipy.ndimage.label`) обеспечивают ответ «нет пути» за $O(1)$ и привязку A/B к ближайшей проходимой ячейке той же компоненты.
-* **Поиск пути:** `Numba @njit(nogil=True, cache=True)` с собственной бинарной кучей на предвыделенных массивах (`g` в `float64`, рёбра в `float32`) и допустимой консистентной эвристикой $h(n) = d_{\text{euclid}}(n, \text{goal}) \cdot \eta_{\min} / V_{\max}$ ($V_{\max} = 6.0\text{ км/ч} = 1.6666667\text{ м/с}$).
-* **Верификация и тесты:** 100% совпадение стоимости с `scipy.sparse.csgraph.dijkstra` (`rel_err <= 1e-6`) на 1000 случайных пар + property-тесты на отсутствие $\infty$-ячеек.
-* **Сглаживание:** Дуглас–Пейкер + проверка каждого отрезка обходом **supercover (Amanatides–Woo)**; упрощение принимается только при отсутствии $\infty$-ячеек и росте реальной стоимости $\le 1\text{--}2\%$; итоговое время пересчитывается по сглаженной геометрии.
+## 3. Barriers, 8-Graph Topology & Smoothing
+* **Hard barriers ($\infty$):** `cliff` (`all_touched=True`), standing lakes `lake` (`natural=water`, `water != 'river'`), and `slope_max > 35°` outside OSM trails/roads.
+* **Rivers & streams (`water` and `esa_frac_80`):** passable during the summer low-water season with a moderate finite penalty $p_{\text{water}}(v) > 0$ and weight `esa_weights[80]` from `config/cost_config.yaml` (never `inf`). Major rivers (`major_river`) and protected areas (`protected`) are UI warning flags only.
+* **No diagonal corner-cutting:** a diagonal move $u \to v$ is allowed only if both orthogonally adjacent cells are passable ($\ne \infty$).
+* **Connectivity:** precomputed `component_id` (`scipy.ndimage.label`) enables $O(1)$ unreachability checks and snapping of A/B to the nearest passable cell in the same component.
+* **Pathfinding:** `Numba @njit(nogil=True, cache=True)` with a custom binary heap over preallocated arrays (`g` in `float64`, edges in `float32`) and admissible, consistent heuristic $h(n) = d_{\text{euclid}}(n, \text{goal}) \cdot \eta_{\min} / V_{\max}$ ($V_{\max} = 6.0\text{ km/h} = 1.6666667\text{ m/s}$).
+* **Verification & tests:** 100% cost match against `scipy.sparse.csgraph.dijkstra` (`rel_err <= 1e-6`) on 1,000 random pairs + property tests guaranteeing zero $\infty$-cells.
+* **Smoothing:** Douglas–Peucker + validation of every simplified segment via **supercover traversal (Amanatides–Woo)**; a shortcut is accepted only if it touches zero $\infty$-cells and increases true cost by $\le 1\text{--}2\%$; final duration is recomputed along the smoothed geometry.
 
-## 4. FastAPI-сервис (`app/`)
-* 1 процесс FastAPI + threadpool (общие матрицы в RAM, прогрев Numba JIT при старте).
-* `POST /route`: A/B и режим (`esa` / `ml`) $\to$ GeoJSON, профиль высот, диапазон времени, `data_version` и флаги сегментов (доля вне троп, `unc_ens`, `clear_obs`, уклон $> 25^\circ$, переходы рек, `major_river`, `protected`).
-* `POST /gpx`: stateless-экспорт GPX (`gpxpy`) из переданной геометрии.
+## 4. FastAPI Service (`app/`)
+* 1 FastAPI worker process + threadpool (shared matrices in RAM, Numba JIT warm-up at startup).
+* `POST /route`: A/B and mode (`esa` / `ml`) $\to$ GeoJSON, elevation profile, time range, `data_version`, and segment flags (off-trail share, `unc_ens`, `clear_obs`, slope $> 25^\circ$, stream crossings, `major_river`, `protected`).
+* `POST /gpx`: stateless GPX export (`gpxpy`) from submitted geometry.

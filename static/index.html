@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Off-Trail Router — Черногора (ESA vs ML)</title>
+  <title>Off-Trail Router — Chornohora (ESA vs ML)</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
     :root {
@@ -23,8 +23,13 @@
     #layout { display: grid; grid-template-columns: 380px 1fr; height: 100vh; }
     #sidebar { background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; overflow-y: auto; padding: 14px 16px; gap: 12px; }
     #map { width: 100%; height: 100%; }
+    .header-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
     h1 { font-size: 16px; margin: 0; letter-spacing: 0.2px; }
     .sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+    .lang-switch { display: inline-flex; background: var(--card); border: 1px solid var(--border); border-radius: 7px; padding: 2px; gap: 2px; flex-shrink: 0; }
+    .lang-switch button { background: transparent; border: none; border-radius: 5px; padding: 3px 7px; font-size: 11px; font-weight: 600; color: var(--muted); cursor: pointer; }
+    .lang-switch button:hover { color: var(--text); background: #203e39; }
+    .lang-switch button.active { background: var(--accent); color: #052e23; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
     .card-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); margin-bottom: 8px; }
     .row { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -63,36 +68,42 @@
 <body>
 <div id="layout">
   <aside id="sidebar">
-    <div>
-      <h1>Off-Trail Router · Черногора</h1>
-      <div class="sub">
-        Версия: <span id="ver-badge" class="badge">загрузка…</span>
-        <span id="blind-badge" class="badge warn" style="display:none">blind test не вскрыт</span>
+    <div class="header-row">
+      <div>
+        <h1 id="app-title">Off-Trail Router · Chornohora</h1>
+        <div class="sub">
+          <span id="ver-label">Version:</span> <span id="ver-badge" class="badge">loading…</span>
+          <span id="blind-badge" class="badge warn" style="display:none">blind test sealed</span>
+        </div>
+      </div>
+      <div class="lang-switch" id="lang-switch" role="group" aria-label="Language">
+        <button type="button" data-lang="en">EN</button>
+        <button type="button" data-lang="ru">RU</button>
       </div>
     </div>
 
     <div class="card">
-      <div class="card-title">1. Режим сравнения</div>
+      <div class="card-title" id="card-mode-title">1. Comparison Mode</div>
       <div class="row" id="mode-btns">
-        <button data-mode="both" class="active">ESA vs ML</button>
-        <button data-mode="ml">Только ML</button>
-        <button data-mode="esa">Только ESA</button>
-        <button data-mode="tobler">Тоблер</button>
+        <button data-mode="both" class="active" id="btn-mode-both">ESA vs ML</button>
+        <button data-mode="ml" id="btn-mode-ml">ML Only</button>
+        <button data-mode="esa" id="btn-mode-esa">ESA Only</button>
+        <button data-mode="tobler" id="btn-mode-tobler">Tobler</button>
       </div>
       <div class="sm" style="margin-top:8px;">
-        Клик по карте ставит <b>A</b> и <b>B</b> (маркеры можно таскать).
-        <a href="#" id="reset-pts" style="color:#34d399;">Сбросить точки</a>
+        <span id="map-hint">Click the map to place <b>A</b> and <b>B</b> (markers are draggable).</span>
+        <a href="#" id="reset-pts" style="color:#34d399;">Reset points</a>
       </div>
     </div>
 
     <div class="card">
-      <div class="card-title">2. Быстрые маршруты (пресеты)</div>
+      <div class="card-title" id="card-presets-title">2. Quick Routes (Presets)</div>
       <div class="row" id="preset-btns"></div>
     </div>
 
     <div class="card" id="result-card">
-      <div class="card-title">3. Маршрут и метрики</div>
-      <div id="status" class="sm">Выбери пресет или кликни A и B на карте.</div>
+      <div class="card-title" id="card-result-title">3. Route &amp; Metrics</div>
+      <div id="status" class="sm">Select a preset or click A and B on the map.</div>
       <div id="metrics-body" style="display:none">
         <div class="metrics" id="metrics-grid"></div>
         <div id="compare-box" class="compare-bar" style="display:none"></div>
@@ -102,30 +113,30 @@
     </div>
 
     <div class="card" id="profile-wrap" style="display:none">
-      <div class="card-title">4. Профиль высот (<span id="prof-mode-lbl">ML</span>)</div>
+      <div class="card-title"><span id="card-profile-title">4. Elevation Profile</span> (<span id="prof-mode-lbl">ML</span>)</div>
       <svg id="profile-svg" viewBox="0 0 340 110"></svg>
       <div class="legend">
-        <span><i class="swatch" style="background:#38bdf8"></i>тропа OSM</span>
-        <span><i class="swatch" style="background:#10b981"></i>вне троп</span>
-        <span><i class="swatch" style="background:#ef4444"></i>жереп p≥0.5</span>
-        <span><i class="swatch" style="background:#f59e0b"></i>ESA (пунктир)</span>
+        <span><i class="swatch" style="background:#38bdf8"></i><span id="leg-trail">OSM trail</span></span>
+        <span><i class="swatch" style="background:#10b981"></i><span id="leg-offtrail">off-trail</span></span>
+        <span><i class="swatch" style="background:#ef4444"></i><span id="leg-zherep">dwarf pine p≥0.5</span></span>
+        <span><i class="swatch" style="background:#f59e0b"></i><span id="leg-esa">ESA (dashed)</span></span>
       </div>
     </div>
 
     <div class="card">
-      <div class="card-title">5. Карты ML (оверлеи EPSG:3857)</div>
+      <div class="card-title" id="card-overlays-title">5. ML Maps (EPSG:3857 Overlays)</div>
       <label class="toggle">
         <input type="checkbox" id="ov-p" />
-        Вероятность жерепа <b>P<sub>zherep</sub></b>
+        <span id="lbl-ov-p">Dwarf pine probability <b>P<sub>zherep</sub></b></span>
       </label>
       <label class="toggle">
         <input type="checkbox" id="ov-u" />
-        Неопределённость <b>unc<sub>ens</sub></b> (CatBoost VE)
+        <span id="lbl-ov-u">Uncertainty <b>unc<sub>ens</sub></b> (CatBoost VE)</span>
       </label>
-      <div class="sm" id="ov-note">Оба слоя выключены по умолчанию для сохранения слепоты теста.</div>
+      <div class="sm" id="ov-note">Both overlays are off by default to preserve blind test isolation.</div>
     </div>
 
-    <button id="gpx-btn" class="primary" disabled>Скачать GPX (ML / текущий)</button>
+    <button id="gpx-btn" class="primary" disabled>Download GPX (ML / current)</button>
 
     <div class="disclaimer" id="disclaimer-box"></div>
   </aside>
@@ -135,6 +146,199 @@
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
+const LANG_STORAGE_KEY = "offtrail_lang";
+
+const I18N = {
+  en: {
+    pageTitle: "Off-Trail Router — Chornohora (ESA vs ML)",
+    appTitle: "Off-Trail Router · Chornohora",
+    verLabel: "Version:",
+    loading: "loading…",
+    blindBadge: "blind test sealed",
+    cardMode: "1. Comparison Mode",
+    modeBoth: "ESA vs ML",
+    modeMl: "ML Only",
+    modeEsa: "ESA Only",
+    modeTobler: "Tobler",
+    mapHintHtml: "Click the map to place <b>A</b> and <b>B</b> (markers are draggable).",
+    resetPts: "Reset points",
+    cardPresets: "2. Quick Routes (Presets)",
+    cardResult: "3. Route & Metrics",
+    cardProfile: "4. Elevation Profile",
+    legTrail: "OSM trail",
+    legOfftrail: "off-trail",
+    legZherep: "dwarf pine p≥0.5",
+    legEsa: "ESA (dashed)",
+    cardOverlays: "5. ML Maps (EPSG:3857 Overlays)",
+    ovPLabelHtml: "Dwarf pine probability <b>P<sub>zherep</sub></b>",
+    ovULabelHtml: "Uncertainty <b>unc<sub>ens</sub></b> (CatBoost VE)",
+    ovNoteBlind: "Both overlays are off by default to preserve blind test isolation.",
+    ovNoteEvaluated: "Final post-evaluation overlays are available.",
+    gpxBtn: "Download GPX (ML / current)",
+    esriLayer: "Esri Satellite",
+    statusIdle: "Select a preset or click A and B on the map.",
+    statusPointA: "Point A set. Click B on the map.",
+    statusReset: "Click A and B on the map or select a preset.",
+    statusLoading: "Computing route…",
+    statusReady: (ver) => `Ready (${ver}).`,
+    statusReqError: "Request error",
+    statusNoRoute: (reason) => `No route: ${reason}`,
+    statusDisconnectedFallback: "disconnected components",
+    statusConnFailed: (err) => `Connection failed: ${err}`,
+    unitKm: "km",
+    unitM: "m",
+    unitMs: "ms",
+    unitMin: "min",
+    unitPx: "px",
+    formatDuration: (timeMin) => {
+      let hrs = Math.floor(timeMin / 60);
+      let mins = Math.round(timeMin % 60);
+      if (mins === 60) { hrs += 1; mins = 0; }
+      return `${hrs}h ${String(mins).padStart(2, "0")}m`;
+    },
+    metricRange: "Range:",
+    metricTrail: "Trail:",
+    metricOff: "off-trail:",
+    metricZherep: "Dwarf pine p≥0.5:",
+    compareHtml: (avoided, signT, dt, signD, dd) =>
+      `ML vs ESA: avoided <b>${avoided} m</b> dwarf pine · detour <b>${signT}${dt} min</b> (${signD}${dd} km)`,
+    flagZherep: (m) => `Dwarf pine p≥0.5: ${m} m`,
+    flagLowObs: (px) => `Low S2 obs (${px} px)`,
+    flagSteep: (m) => `Slope >25°: ${m} m`,
+    flagWater: (n) => `Stream fords: ${n}`,
+    flagMajorRiver: "Major river",
+    flagProtected: "CBR / CNNP",
+    snapMsg: (a, b) => `Snapped to passable cell: A=${a} m, B=${b} m`,
+    presets: {
+      shpytsi_hutyn: "Shpytsi → Hutyn Tomnatyk",
+      breskul_turkul: "Breskul → Turkul",
+      hoverla_petros: "Hoverla → Petros",
+      hoverla_shpytsi: "Hoverla → Shpytsi",
+      hoverla_pip_ivan: "Hoverla → Pip Ivan"
+    },
+    disclaimer:
+      "Map resolution 30×30 m; Sentinel-2 (2024–2026, summer–autumn composites), " +
+      "FABDEM 30 m (CC BY-NC-SA 4.0), ESA WorldCover, and OSM. Calibrated for the " +
+      "summer hiking season (summer low-water conditions). Does not account for weather, " +
+      "windfall, seasonal vegetation, or small rock outcrops; protected-area regulations " +
+      "apply inside the Carpathian Biosphere Reserve and Carpathian National Nature Park. " +
+      "Not a substitute for offline maps, GPS, and mountain navigation skills.",
+    backendMessages: {}
+  },
+  ru: {
+    pageTitle: "Off-Trail Router — Черногора (ESA vs ML)",
+    appTitle: "Off-Trail Router · Черногора",
+    verLabel: "Версия:",
+    loading: "загрузка…",
+    blindBadge: "blind test не вскрыт",
+    cardMode: "1. Режим сравнения",
+    modeBoth: "ESA vs ML",
+    modeMl: "Только ML",
+    modeEsa: "Только ESA",
+    modeTobler: "Тоблер",
+    mapHintHtml: "Клик по карте ставит <b>A</b> и <b>B</b> (маркеры можно таскать).",
+    resetPts: "Сбросить точки",
+    cardPresets: "2. Быстрые маршруты (пресеты)",
+    cardResult: "3. Маршрут и метрики",
+    cardProfile: "4. Профиль высот",
+    legTrail: "тропа OSM",
+    legOfftrail: "вне троп",
+    legZherep: "жереп p≥0.5",
+    legEsa: "ESA (пунктир)",
+    cardOverlays: "5. Карты ML (оверлеи EPSG:3857)",
+    ovPLabelHtml: "Вероятность жерепа <b>P<sub>zherep</sub></b>",
+    ovULabelHtml: "Неопределённость <b>unc<sub>ens</sub></b> (CatBoost VE)",
+    ovNoteBlind: "Оба слоя выключены по умолчанию для сохранения слепоты теста.",
+    ovNoteEvaluated: "Доступны финальные оверлеи после оценки теста.",
+    gpxBtn: "Скачать GPX (ML / текущий)",
+    esriLayer: "Esri Спутник",
+    statusIdle: "Выбери пресет или кликни A и B на карте.",
+    statusPointA: "Точка A поставлена. Кликни B на карте.",
+    statusReset: "Кликни A и B на карте или выбери пресет.",
+    statusLoading: "Расчёт маршрута…",
+    statusReady: (ver) => `Готово (${ver}).`,
+    statusReqError: "Ошибка запроса",
+    statusNoRoute: (reason) => `Нет пути: ${reason}`,
+    statusDisconnectedFallback: "несвязные компоненты",
+    statusConnFailed: (err) => `Сбой соединения: ${err}`,
+    unitKm: "км",
+    unitM: "м",
+    unitMs: "мс",
+    unitMin: "мин",
+    unitPx: "пикс.",
+    formatDuration: (timeMin) => {
+      let hrs = Math.floor(timeMin / 60);
+      let mins = Math.round(timeMin % 60);
+      if (mins === 60) { hrs += 1; mins = 0; }
+      return `${hrs}ч ${String(mins).padStart(2, "0")}м`;
+    },
+    metricRange: "Диапазон:",
+    metricTrail: "Тропа:",
+    metricOff: "вне:",
+    metricZherep: "Жереп p≥0.5:",
+    compareHtml: (avoided, signT, dt, signD, dd) =>
+      `Сравнение ML vs ESA: обошёл <b>${avoided} м</b> жерепа · крюк <b>${signT}${dt} мин</b> (${signD}${dd} км)`,
+    flagZherep: (m) => `Жереп p≥0.5: ${m} м`,
+    flagLowObs: (px) => `Мало снимков S2 (${px} пикс.)`,
+    flagSteep: (m) => `Уклон >25°: ${m} м`,
+    flagWater: (n) => `Броды: ${n}`,
+    flagMajorRiver: "Крупная река",
+    flagProtected: "КБЗ / КНПП",
+    snapMsg: (a, b) => `Привязка к проходимой ячейке: A=${a} м, B=${b} м`,
+    presets: {
+      shpytsi_hutyn: "Шпиці → Гутин Томнатик",
+      breskul_turkul: "Брескул → Туркул",
+      hoverla_petros: "Говерла → Петрос",
+      hoverla_shpytsi: "Говерла → Шпиці",
+      hoverla_pip_ivan: "Говерла → Піп Іван"
+    },
+    disclaimer:
+      "Разрешение карты 30×30 м; Sentinel-2 (2024–2026, летне-осенние композиты), " +
+      "FABDEM 30 м (CC BY-NC-SA 4.0), ESA WorldCover и OSM. Модель откалибрована на " +
+      "летний туристический сезон (летняя межень). Не учитывает погоду, бурелом, " +
+      "сезонную растительность и мелкие скальные выступы; на территории КБЗ и КНПП " +
+      "действует заповедный режим. Не заменяет офлайн-карту, GPS и навыки горной навигации.",
+    backendMessages: {
+      "Point A is outside the Chornohora working grid.": "Точка A находится за пределами рабочей сетки Черногоры.",
+      "Point B is outside the Chornohora working grid.": "Точка B находится за пределами рабочей сетки Черногоры.",
+      "Point A or B is too far from passable terrain (near cliffs, lakes, or slopes > 35°).":
+        "Точка A или B находится слишком далеко от проходимого массива (рядом обрывы, озёра или склон > 35°).",
+      "Points lie in disconnected passable regions of the map (separated by cliffs, lakes, or slopes > 35°).":
+        "Точки лежат в разных несвязных участках проходимой карты (разделены обрывами/озёрами/склонами > 35°).",
+      "Path not found.": "Путь не найден."
+    }
+  }
+};
+
+function detectInitialLang() {
+  try {
+    const qp = new URLSearchParams(window.location.search).get("lang");
+    if (qp === "en" || qp === "ru") return qp;
+    const saved = localStorage.getItem(LANG_STORAGE_KEY);
+    if (saved === "en" || saved === "ru") return saved;
+  } catch (_) {}
+  const langs = (navigator.languages && navigator.languages.length)
+    ? navigator.languages
+    : [navigator.language || "en"];
+  const primary = String(langs[0] || "en").toLowerCase();
+  return primary.startsWith("ru") ? "ru" : "en";
+}
+
+let currentLang = detectInitialLang();
+function dict() { return I18N[currentLang] || I18N.en; }
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[ch]));
+}
+
+function localizeBackendText(msg) {
+  if (!msg) return "";
+  const mapObj = dict().backendMessages || {};
+  return mapObj[msg] || msg;
+}
+
 const map = L.map("map", { zoomControl: true }).setView([48.13, 24.53], 12);
 
 const topo = L.tileLayer("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", {
@@ -146,7 +350,17 @@ const esri = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/W
 const osm = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 18, attribution: "© OpenStreetMap"
 });
-L.control.layers({ "OpenTopoMap": topo, "Esri Спутник": esri, "OpenStreetMap": osm }, {}, { position: "topright" }).addTo(map);
+let layersControl = null;
+
+function rebuildLayerControl() {
+  if (layersControl) map.removeControl(layersControl);
+  const baseLayers = {
+    "OpenTopoMap": topo,
+    [dict().esriLayer]: esri,
+    "OpenStreetMap": osm
+  };
+  layersControl = L.control.layers(baseLayers, {}, { position: "topright" }).addTo(map);
+}
 
 const routeGroup = L.layerGroup().addTo(map);
 let ovP = null, ovU = null;
@@ -154,6 +368,105 @@ let markerA = null, markerB = null;
 let mode = "both";
 let lastRoute = null;
 let metaData = null;
+let statusState = { kind: "idle" };
+
+function renderStatus() {
+  const statusEl = document.getElementById("status");
+  const d = dict();
+  switch (statusState.kind) {
+    case "idle":
+      statusEl.textContent = d.statusIdle;
+      break;
+    case "pointA":
+      statusEl.textContent = d.statusPointA;
+      break;
+    case "reset":
+      statusEl.textContent = d.statusReset;
+      break;
+    case "loading":
+      statusEl.textContent = d.statusLoading;
+      break;
+    case "ready":
+      statusEl.textContent = d.statusReady(statusState.version);
+      break;
+    case "httpError": {
+      const msg = localizeBackendText(statusState.detail) || d.statusReqError;
+      statusEl.innerHTML = `<span class="status-msg">${escapeHtml(msg)}</span>`;
+      break;
+    }
+    case "unreachable": {
+      const reason = localizeBackendText(statusState.reason) || d.statusDisconnectedFallback;
+      statusEl.innerHTML = `<span class="status-msg">${escapeHtml(d.statusNoRoute(reason))}</span>`;
+      break;
+    }
+    case "networkError":
+      statusEl.innerHTML = `<span class="status-msg">${escapeHtml(d.statusConnFailed(statusState.err))}</span>`;
+      break;
+  }
+}
+
+function updatePresetLabels() {
+  if (!metaData) return;
+  const presetNames = dict().presets || {};
+  document.querySelectorAll("#preset-btns button").forEach((btn) => {
+    const pid = btn.dataset.presetId;
+    btn.textContent = presetNames[pid] || btn.dataset.defaultLabel || pid;
+  });
+}
+
+function applyLanguage(lang, persist = true) {
+  currentLang = (lang === "ru") ? "ru" : "en";
+  if (persist) {
+    try { localStorage.setItem(LANG_STORAGE_KEY, currentLang); } catch (_) {}
+  }
+  const d = dict();
+  document.documentElement.lang = currentLang;
+  document.title = d.pageTitle;
+
+  document.querySelectorAll("#lang-switch button").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.lang === currentLang);
+  });
+
+  document.getElementById("app-title").textContent = d.appTitle;
+  document.getElementById("ver-label").textContent = d.verLabel;
+  if (!metaData) {
+    document.getElementById("ver-badge").textContent = d.loading;
+  }
+  document.getElementById("blind-badge").textContent = d.blindBadge;
+  document.getElementById("card-mode-title").textContent = d.cardMode;
+  document.getElementById("btn-mode-both").textContent = d.modeBoth;
+  document.getElementById("btn-mode-ml").textContent = d.modeMl;
+  document.getElementById("btn-mode-esa").textContent = d.modeEsa;
+  document.getElementById("btn-mode-tobler").textContent = d.modeTobler;
+  document.getElementById("map-hint").innerHTML = d.mapHintHtml;
+  document.getElementById("reset-pts").textContent = d.resetPts;
+  document.getElementById("card-presets-title").textContent = d.cardPresets;
+  document.getElementById("card-result-title").textContent = d.cardResult;
+  document.getElementById("card-profile-title").textContent = d.cardProfile;
+  document.getElementById("leg-trail").textContent = d.legTrail;
+  document.getElementById("leg-offtrail").textContent = d.legOfftrail;
+  document.getElementById("leg-zherep").textContent = d.legZherep;
+  document.getElementById("leg-esa").textContent = d.legEsa;
+  document.getElementById("card-overlays-title").textContent = d.cardOverlays;
+  document.getElementById("lbl-ov-p").innerHTML = d.ovPLabelHtml;
+  document.getElementById("lbl-ov-u").innerHTML = d.ovULabelHtml;
+  document.getElementById("ov-note").textContent =
+    (metaData && metaData.test_evaluated) ? d.ovNoteEvaluated : d.ovNoteBlind;
+  document.getElementById("gpx-btn").textContent = d.gpxBtn;
+  document.getElementById("disclaimer-box").textContent =
+    (currentLang === "en" && metaData && metaData.disclaimer) ? metaData.disclaimer : d.disclaimer;
+
+  rebuildLayerControl();
+  updatePresetLabels();
+  renderStatus();
+  if (lastRoute && lastRoute.reachable) {
+    renderRoutePanels(lastRoute);
+  }
+}
+
+document.querySelectorAll("#lang-switch button").forEach((btn) => {
+  btn.addEventListener("click", () => applyLanguage(btn.dataset.lang, true));
+});
 
 function makeIcon(label, bg) {
   return L.divIcon({
@@ -178,7 +491,8 @@ map.on("click", (e) => {
   if (!markerA) {
     markerA = L.marker(ll, { draggable: true, icon: makeIcon("A", "#10b981") }).addTo(map);
     markerA.on("dragend", () => { if (markerB) fetchRoute(); });
-    document.getElementById("status").textContent = "Точка A поставлена. Кликни B на карте.";
+    statusState = { kind: "pointA" };
+    renderStatus();
   } else if (!markerB) {
     markerB = L.marker(ll, { draggable: true, icon: makeIcon("B", "#f59e0b") }).addTo(map);
     markerB.on("dragend", () => fetchRoute());
@@ -197,7 +511,8 @@ document.getElementById("reset-pts").addEventListener("click", (e) => {
   document.getElementById("metrics-body").style.display = "none";
   document.getElementById("profile-wrap").style.display = "none";
   document.getElementById("gpx-btn").disabled = true;
-  document.getElementById("status").textContent = "Кликни A и B на карте или выбери пресет.";
+  statusState = { kind: "reset" };
+  renderStatus();
 });
 
 document.querySelectorAll("#mode-btns button").forEach((btn) => {
@@ -241,6 +556,7 @@ function renderProfile(res) {
   wrap.style.display = "block";
   document.getElementById("prof-mode-lbl").textContent = res.mode.toUpperCase();
 
+  const d = dict();
   const pts = res.profile;
   const dMax = pts[pts.length - 1].d_km || 1;
   const hs = pts.map(p => p.h_m);
@@ -248,16 +564,16 @@ function renderProfile(res) {
   const hMax = Math.ceil(Math.max(...hs) / 50) * 50 + 10;
   const padL = 34, padR = 8, padT = 8, padB = 18;
   const W = 340 - padL - padR, H = 110 - padT - padB;
-  const x = d => padL + (d / dMax) * W;
+  const x = v => padL + (v / dMax) * W;
   const y = h => padT + (1 - (h - hMin) / Math.max(hMax - hMin, 1)) * H;
 
   let html = "";
   html += `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT+H}" stroke="#2d4c46" stroke-width="1"/>`;
   html += `<line x1="${padL}" y1="${padT+H}" x2="${padL+W}" y2="${padT+H}" stroke="#2d4c46" stroke-width="1"/>`;
-  html += `<text x="${padL-4}" y="${padT+8}" fill="#8fb0a8" font-size="9" text-anchor="end">${hMax}м</text>`;
-  html += `<text x="${padL-4}" y="${padT+H}" fill="#8fb0a8" font-size="9" text-anchor="end">${hMin}м</text>`;
+  html += `<text x="${padL-4}" y="${padT+8}" fill="#8fb0a8" font-size="9" text-anchor="end">${hMax}${d.unitM}</text>`;
+  html += `<text x="${padL-4}" y="${padT+H}" fill="#8fb0a8" font-size="9" text-anchor="end">${hMin}${d.unitM}</text>`;
   html += `<text x="${padL}" y="${padT+H+13}" fill="#8fb0a8" font-size="9">0</text>`;
-  html += `<text x="${padL+W}" y="${padT+H+13}" fill="#8fb0a8" font-size="9" text-anchor="end">${dMax.toFixed(1)} км</text>`;
+  html += `<text x="${padL+W}" y="${padT+H+13}" fill="#8fb0a8" font-size="9" text-anchor="end">${dMax.toFixed(1)} ${d.unitKm}</text>`;
 
   for (let i = 0; i < pts.length - 1; i++) {
     const a = pts[i], b = pts[i+1];
@@ -268,40 +584,75 @@ function renderProfile(res) {
 }
 
 function metricCard(title, dotColor, r) {
+  const d = dict();
+  const timeStr = (typeof r.time_min === "number") ? d.formatDuration(r.time_min) : r.time_str;
+  const rangeStr = (typeof r.time_min === "number")
+    ? `${d.formatDuration(r.time_min * 0.75)} – ${d.formatDuration(r.time_min * 1.30)}`
+    : r.time_range_str;
   return `<div class="mbox">
     <div class="lbl"><span class="dot" style="background:${dotColor}"></span>${title}</div>
-    <div class="val">${r.distance_km.toFixed(2)} км · ${r.time_str}</div>
+    <div class="val">${r.distance_km.toFixed(2)} ${d.unitKm} · ${timeStr}</div>
     <div class="sm">
-      Диапазон: ${r.time_range_str}<br/>
-      +${r.ascent_m} / -${r.descent_m} м<br/>
-      Тропа: ${r.flags.trail_pct}% · вне: ${r.flags.offtrail_pct}%<br/>
-      Жереп p≥0.5: <b>${r.flags.zherep_p50_m} м</b><br/>
-      A*: ${r.astar_ms} мс
+      ${d.metricRange} ${rangeStr}<br/>
+      +${r.ascent_m} / -${r.descent_m} ${d.unitM}<br/>
+      ${d.metricTrail} ${r.flags.trail_pct}% · ${d.metricOff} ${r.flags.offtrail_pct}%<br/>
+      ${d.metricZherep} <b>${r.flags.zherep_p50_m} ${d.unitM}</b><br/>
+      A*: ${r.astar_ms} ${d.unitMs}
     </div>
   </div>`;
 }
 
 function renderFlags(r) {
+  const d = dict();
   const f = r.flags;
   const tags = [];
   tags.push(f.zherep_p50_m > 0
-    ? `<span class="badge err">Жереп p≥0.5: ${f.zherep_p50_m} м</span>`
-    : `<span class="badge ok">Жереп p≥0.5: 0 м</span>`);
-  if (f.high_unc_m > 0) tags.push(`<span class="badge warn">unc_ens≥0.15: ${f.high_unc_m} м</span>`);
-  if (f.low_clear_obs_px > 0) tags.push(`<span class="badge warn">Мало снимков S2 (${f.low_clear_obs_px} пикс.)</span>`);
-  if (f.steep_gt25_m > 0) tags.push(`<span class="badge warn">Уклон >25°: ${f.steep_gt25_m} м</span>`);
-  if (f.water_crossings > 0) tags.push(`<span class="badge warn">Броды: ${f.water_crossings}</span>`);
-  if (f.touches_major_river) tags.push(`<span class="badge warn">Крупная река</span>`);
-  if (f.touches_protected) tags.push(`<span class="badge warn">КБЗ / КНПП</span>`);
+    ? `<span class="badge err">${d.flagZherep(f.zherep_p50_m)}</span>`
+    : `<span class="badge ok">${d.flagZherep(0)}</span>`);
+  if (f.high_unc_m > 0) tags.push(`<span class="badge warn">unc_ens≥0.15: ${f.high_unc_m} ${d.unitM}</span>`);
+  if (f.low_clear_obs_px > 0) tags.push(`<span class="badge warn">${d.flagLowObs(f.low_clear_obs_px)}</span>`);
+  if (f.steep_gt25_m > 0) tags.push(`<span class="badge warn">${d.flagSteep(f.steep_gt25_m)}</span>`);
+  if (f.water_crossings > 0) tags.push(`<span class="badge warn">${d.flagWater(f.water_crossings)}</span>`);
+  if (f.touches_major_river) tags.push(`<span class="badge warn">${d.flagMajorRiver}</span>`);
+  if (f.touches_protected) tags.push(`<span class="badge warn">${d.flagProtected}</span>`);
   return tags.join("");
+}
+
+function renderRoutePanels(data) {
+  const d = dict();
+  document.getElementById("metrics-body").style.display = "block";
+  const grid = document.getElementById("metrics-grid");
+  const cmpBox = document.getElementById("compare-box");
+
+  if (data.mode === "both") {
+    grid.innerHTML = metricCard("ESA", "#f59e0b", data.esa) + metricCard("ML", "#10b981", data.ml);
+    const c = data.comparison;
+    cmpBox.style.display = "block";
+    const signT = c.delta_time_min >= 0 ? "+" : "";
+    const signD = c.delta_dist_km >= 0 ? "+" : "";
+    cmpBox.innerHTML = d.compareHtml(c.zherep_avoided_m, signT, c.delta_time_min, signD, c.delta_dist_km);
+    document.getElementById("flags-box").innerHTML = renderFlags(data.ml);
+    renderProfile(data.ml);
+    const primary = data.ml;
+    document.getElementById("snap-box").textContent = (primary.snap_start_m > 0 || primary.snap_goal_m > 0)
+      ? d.snapMsg(primary.snap_start_m, primary.snap_goal_m) : "";
+  } else {
+    const label = data.mode === "tobler" ? d.modeTobler : data.mode.toUpperCase();
+    grid.innerHTML = metricCard(label, data.mode === "esa" ? "#f59e0b" : "#10b981", data);
+    cmpBox.style.display = "none";
+    document.getElementById("flags-box").innerHTML = renderFlags(data);
+    renderProfile(data);
+    document.getElementById("snap-box").textContent = (data.snap_start_m > 0 || data.snap_goal_m > 0)
+      ? d.snapMsg(data.snap_start_m, data.snap_goal_m) : "";
+  }
 }
 
 async function fetchRoute() {
   if (!markerA || !markerB) return;
   const a = [markerA.getLatLng().lat, markerA.getLatLng().lng];
   const b = [markerB.getLatLng().lat, markerB.getLatLng().lng];
-  const statusEl = document.getElementById("status");
-  statusEl.textContent = "Расчёт маршрута…";
+  statusState = { kind: "loading" };
+  renderStatus();
 
   try {
     const resp = await fetch("/route", {
@@ -313,14 +664,18 @@ async function fetchRoute() {
     routeGroup.clearLayers();
 
     if (!resp.ok) {
-      statusEl.innerHTML = `<span class="status-msg">${data.detail || "Ошибка запроса"}</span>`;
+      lastRoute = null;
+      statusState = { kind: "httpError", detail: typeof data.detail === "string" ? data.detail : "" };
+      renderStatus();
       document.getElementById("metrics-body").style.display = "none";
       document.getElementById("profile-wrap").style.display = "none";
       document.getElementById("gpx-btn").disabled = true;
       return;
     }
     if (!data.reachable) {
-      statusEl.innerHTML = `<span class="status-msg">Нет пути: ${data.reason || "несвязные компоненты"}</span>`;
+      lastRoute = null;
+      statusState = { kind: "unreachable", reason: data.reason || "" };
+      renderStatus();
       document.getElementById("metrics-body").style.display = "none";
       document.getElementById("profile-wrap").style.display = "none";
       document.getElementById("gpx-btn").disabled = true;
@@ -328,36 +683,21 @@ async function fetchRoute() {
     }
 
     lastRoute = data;
-    statusEl.textContent = `Готово (${data.data_version}).`;
-    document.getElementById("metrics-body").style.display = "block";
-    const grid = document.getElementById("metrics-grid");
-    const cmpBox = document.getElementById("compare-box");
+    statusState = { kind: "ready", version: data.data_version };
+    renderStatus();
 
     if (mode === "both") {
       drawGeoSegments(data.esa, true, "#f59e0b", 3.5);
       drawGeoSegments(data.ml, false, null, 4.5);
-      grid.innerHTML = metricCard("ESA", "#f59e0b", data.esa) + metricCard("ML", "#10b981", data.ml);
-      const c = data.comparison;
-      cmpBox.style.display = "block";
-      const signT = c.delta_time_min >= 0 ? "+" : "";
-      cmpBox.innerHTML = `Сравнение ML vs ESA: обошёл <b>${c.zherep_avoided_m} м</b> жерепа · крюк <b>${signT}${c.delta_time_min} мин</b> (${c.delta_dist_km >= 0 ? "+" : ""}${c.delta_dist_km} км)`;
-      document.getElementById("flags-box").innerHTML = renderFlags(data.ml);
-      renderProfile(data.ml);
-      const primary = data.ml;
-      document.getElementById("snap-box").textContent = (primary.snap_start_m > 0 || primary.snap_goal_m > 0)
-        ? `Привязка к проходимой ячейке: A=${primary.snap_start_m} м, B=${primary.snap_goal_m} м` : "";
     } else {
       drawGeoSegments(data, false, mode === "esa" ? "#f59e0b" : null, 4.5);
-      grid.innerHTML = metricCard(mode.toUpperCase(), mode === "esa" ? "#f59e0b" : "#10b981", data);
-      cmpBox.style.display = "none";
-      document.getElementById("flags-box").innerHTML = renderFlags(data);
-      renderProfile(data);
-      document.getElementById("snap-box").textContent = (data.snap_start_m > 0 || data.snap_goal_m > 0)
-        ? `Привязка к проходимой ячейке: A=${data.snap_start_m} м, B=${data.snap_goal_m} м` : "";
     }
+    renderRoutePanels(data);
     document.getElementById("gpx-btn").disabled = false;
   } catch (err) {
-    statusEl.innerHTML = `<span class="status-msg">Сбой соединения: ${err}</span>`;
+    lastRoute = null;
+    statusState = { kind: "networkError", err: String(err) };
+    renderStatus();
   }
 }
 
@@ -380,6 +720,8 @@ document.getElementById("gpx-btn").addEventListener("click", async () => {
 });
 
 async function init() {
+  applyLanguage(currentLang, false);
+
   const resp = await fetch("/meta");
   metaData = await resp.json();
   document.getElementById("ver-badge").textContent = metaData.data_version;
@@ -387,9 +729,10 @@ async function init() {
   if (!metaData.test_evaluated) {
     document.getElementById("blind-badge").style.display = "inline-block";
   } else {
-    document.getElementById("ov-note").textContent = "Доступны финальные оверлеи после оценки теста.";
+    document.getElementById("ov-note").textContent = dict().ovNoteEvaluated;
   }
-  document.getElementById("disclaimer-box").textContent = metaData.disclaimer;
+  document.getElementById("disclaimer-box").textContent =
+    (currentLang === "en" && metaData.disclaimer) ? metaData.disclaimer : dict().disclaimer;
 
   if (metaData.bbox_4326 && metaData.bbox_4326.length === 2) {
     L.rectangle(metaData.bbox_4326, { color: "#10b981", weight: 1, fill: false, dashArray: "5 5", opacity: 0.45 }).addTo(map);
@@ -399,7 +742,9 @@ async function init() {
   const presetBox = document.getElementById("preset-btns");
   metaData.presets.forEach((p, idx) => {
     const btn = document.createElement("button");
-    btn.textContent = p.label;
+    btn.dataset.presetId = p.id;
+    btn.dataset.defaultLabel = p.label;
+    btn.textContent = (dict().presets && dict().presets[p.id]) || p.label;
     btn.addEventListener("click", () => {
       setPoints(p.start, p.goal, true);
       map.fitBounds([p.start, p.goal], { padding: [60, 60] });

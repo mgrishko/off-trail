@@ -1,4 +1,16 @@
-"""Предрендер PNG-оверлеев EPSG:3857 (через gdalwarp) и 4 научных графиков Шага 2.
+"""Pre-render EPSG:3857 PNG overlays (via gdalwarp) and 4 Step 2 scientific figures.
+
+Runs INSIDE the sandbox under PyQGIS Python:
+  PROJ_DATA=/Applications/QGIS-final-4_4_0.app/Contents/Resources/qgis/proj
+  GDAL_DATA=/Applications/QGIS-final-4_4_0.app/Contents/Resources/qgis/gdal
+  QT_QPA_PLATFORM=offscreen MPLCONFIGDIR=/tmp/mpl_cache
+  /Applications/QGIS-final-4_4_0.app/Contents/MacOS/python pipeline/render_step2_artifacts.py
+
+WARNING: p_zherep_v0_6_3857.png and unc_ens_v0_6_3857.png are intended for Leaflet (Step 5);
+do NOT open them before blind labeling of the test set is complete!
+
+[RU]
+Предрендер PNG-оверлеев EPSG:3857 (через gdalwarp) и 4 научных графиков Шага 2.
 
 Запускается ВНУТРИ sandbox под PyQGIS Python:
   PROJ_DATA=/Applications/QGIS-final-4_4_0.app/Contents/Resources/qgis/proj
@@ -54,7 +66,8 @@ def array_to_rgba_geotiff(src_tif: Path, dst_tif: Path, cmap_name: str, vmin: fl
     norm = np.clip((arr - vmin) / max(vmax - vmin, 1e-6), 0.0, 1.0)
     cmap = plt.get_cmap(cmap_name)
     rgba = (cmap(norm) * 255.0).astype(np.uint8)
-    # Прозрачность: полностью прозрачный фон ниже порога, плавная видимость выше
+    # Transparency: fully transparent background below threshold, smooth visibility ramp above it
+    # [RU] Прозрачность: полностью прозрачный фон ниже порога, плавная видимость выше
     alpha = np.where(arr >= alpha_thr, np.clip(90.0 + norm * 145.0, 0.0, 235.0), 0.0).astype(np.uint8)
     rgba[..., 3] = alpha
 
@@ -84,7 +97,8 @@ def warp_to_3857_png(src_rgba_tif: Path, dst_png: Path) -> dict:
         ]
         subprocess.run(cmd_tif, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
-        # Получаем точные границы EPSG:3857 -> EPSG:4326 для Leaflet L.imageOverlay
+        # Extract exact EPSG:3857 -> EPSG:4326 bounds for Leaflet L.imageOverlay
+        # [RU] Получаем точные границы EPSG:3857 -> EPSG:4326 для Leaflet L.imageOverlay
         ds = gdal.Open(str(tmp_3857), gdal.GA_ReadOnly)
         gt = ds.GetGeoTransform()
         w, h = ds.RasterXSize, ds.RasterYSize
@@ -103,13 +117,15 @@ def warp_to_3857_png(src_rgba_tif: Path, dst_png: Path) -> dict:
         west, south, _ = ct.TransformPoint(minx, miny)
         east, north, _ = ct.TransformPoint(maxx, maxy)
 
-        # Перевод в PNG (без лишнего aux.xml? gdal_translate через CreateCopy)
+        # Export to PNG via CreateCopy (gdal_translate equivalent)
+        # [RU] Перевод в PNG (без лишнего aux.xml? gdal_translate через CreateCopy)
         src_ds = gdal.Open(str(tmp_3857), gdal.GA_ReadOnly)
         png_drv = gdal.GetDriverByName("PNG")
         out_png = png_drv.CreateCopy(str(dst_png), src_ds, strict=0)
         out_png = None
         src_ds = None
-        # Удаляем побочный .aux.xml, если создался рядом с PNG
+        # Remove sidecar .aux.xml file if created next to the PNG
+        # [RU] Удаляем побочный .aux.xml, если создался рядом с PNG
         aux = dst_png.with_suffix(".png.aux.xml")
         if aux.exists():
             aux.unlink()
@@ -160,7 +176,8 @@ def render_figures(report: dict) -> None:
         "font.size": 9.5,
     })
 
-    # Fig 1: Random vs Spatial CV (PR-AUC и F2)
+    # Fig 1: Random vs Spatial CV (PR-AUC and F2)
+    # [RU] Fig 1: Random vs Spatial CV (PR-AUC и F2)
     models = report["models_cv"]
     names = ["Rule-based", "LogReg (L2)", "RandomForest", "CatBoost"]
     full_names = [
@@ -198,14 +215,15 @@ def render_figures(report: dict) -> None:
             ax.axhline(base_r, color="#ef4444", linestyle="--", linewidth=1.0, label=f"Base rate ({base_r:.2f})")
         ax.legend(fontsize=8, loc="lower right")
     fig.suptitle(
-        f"Шаг 2 (preview, S2-only, n={report['data_summary']['n_polygons_used']} полигонов): Random CV vs Spatial CV",
+        f"Step 2 (preview, S2-only, n={report['data_summary']['n_polygons_used']} polygons): Random CV vs Spatial CV",
         fontweight="bold", fontsize=11.5,
     )
     plt.tight_layout()
     fig.savefig(str(PREVIEW_DIR / "fig1_random_vs_spatial_cv.png"), dpi=160)
     plt.close(fig)
 
-    # Fig 2: 6-step Ablation Study (PR-AUC и Log-Loss)
+    # Fig 2: 6-step Ablation Study (PR-AUC and Log-Loss)
+    # [RU] Fig 2: 6-step Ablation Study (PR-AUC и Log-Loss)
     abl = report["ablation_spatial"]
     labels = [r["step"] for r in abl]
     prs = [r["pr_auc"] for r in abl]
@@ -220,7 +238,7 @@ def render_figures(report: dict) -> None:
     axes[0].set_yticks(ya)
     axes[0].set_yticklabels(labels)
     axes[0].set_xlim(0.7, 1.055)
-    axes[0].set_title("Spatial PR-AUC (выше — лучше)", fontweight="bold")
+    axes[0].set_title("Spatial PR-AUC (higher is better)", fontweight="bold")
 
     axes[1].barh(ya, lls, color=colors, height=0.62)
     for y_i, v in zip(ya, lls):
@@ -228,10 +246,10 @@ def render_figures(report: dict) -> None:
     axes[1].set_yticks(ya)
     axes[1].set_yticklabels([""] * len(labels))
     axes[1].set_xlim(0.0, max(lls) * 1.25)
-    axes[1].set_title("Spatial OOF Log-Loss до Platt (ниже — лучше)", fontweight="bold")
+    axes[1].set_title("Spatial OOF Log-Loss before Platt (lower is better)", fontweight="bold")
 
     fig.suptitle(
-        "Абляция признаков (CatBoost, Spatial GroupKFold): конфаундинг FABDEM и победа S2-only",
+        "Feature Ablation (CatBoost, Spatial GroupKFold): FABDEM Confounding and S2-only Advantage",
         fontweight="bold", fontsize=11.5,
     )
     plt.tight_layout()
@@ -249,25 +267,26 @@ def render_figures(report: dict) -> None:
     ax.errorbar(fracs, pr_m, yerr=pr_s, marker="o", linewidth=2.0, capsize=5, color="#0284c7", label="Spatial PR-AUC (±std)")
     ax.plot(fracs, f2_m, marker="s", linewidth=1.8, linestyle="--", color="#10b981", label="Spatial F2-score")
     for fx, pm, npoly in zip(fracs, pr_m, [r["mean_polys"] for r in lc]):
-        ax.text(fx, pm + 0.025, f"{pm:.3f}\n(~{npoly:.0f} полиг.)", ha="center", fontsize=7.6)
+        ax.text(fx, pm + 0.025, f"{pm:.3f}\n(~{npoly:.0f} polys)", ha="center", fontsize=7.6)
     ax.set_xticks(fracs)
     ax.set_xticklabels([f"{f}%" for f in fracs])
     ax.set_ylim(0.35, 1.08)
-    ax.set_xlabel("Доля обучающих полигонов")
-    ax.set_ylabel("Метрика Spatial CV")
-    ax.set_title("Кривая обучения CatBoost (S2-only, Spatial GroupKFold)", fontweight="bold")
+    ax.set_xlabel("Fraction of training polygons")
+    ax.set_ylabel("Spatial CV metric")
+    ax.set_title("CatBoost Learning Curve (S2-only, Spatial GroupKFold)", fontweight="bold")
     ax.legend(loc="lower right")
     plt.tight_layout()
     fig.savefig(str(PREVIEW_DIR / "fig3_learning_curve.png"), dpi=160)
     plt.close(fig)
 
-    # Fig 4: 5-bin Reliability Diagram (Raw vs OOF Platt, без ECE)
+    # Fig 4: 5-bin Reliability Diagram (Raw vs OOF Platt, no ECE)
+    # [RU] Fig 4: 5-bin Reliability Diagram (Raw vs OOF Platt, без ECE)
     cal = report["calibration"]
     rb = cal["reliability_5bin_before"]
     ra = cal["reliability_5bin_after"]
 
     fig, ax = plt.subplots(figsize=(6.4, 5.2), dpi=160)
-    ax.plot([0, 1], [0, 1], linestyle="--", color="#475569", linewidth=1.2, label="Идеальная калибровка")
+    ax.plot([0, 1], [0, 1], linestyle="--", color="#475569", linewidth=1.2, label="Perfect calibration")
     bx_b = [r["mean_pred"] for r in rb if r["n"] > 0]
     by_b = [r["emp_rate"] for r in rb if r["n"] > 0]
     bx_a = [r["mean_pred"] for r in ra if r["n"] > 0]
@@ -278,15 +297,15 @@ def render_figures(report: dict) -> None:
             label=f"Platt OOF (LL={cal['after']['log_loss']:.4f}, Brier={cal['after']['brier']:.4f})")
     ax.set_xlim(-0.02, 1.02)
     ax.set_ylim(-0.02, 1.02)
-    ax.set_xlabel("Средняя предсказанная вероятность")
-    ax.set_ylabel("Фактическая доля класса 1")
-    ax.set_title("Калибровка CatBoost S2-only (5 бинов, без ECE)", fontweight="bold")
+    ax.set_xlabel("Mean predicted probability")
+    ax.set_ylabel("Observed class-1 fraction")
+    ax.set_title("CatBoost S2-only Calibration (5 bins, no ECE)", fontweight="bold")
     ax.legend(fontsize=8.3, loc="upper left")
     plt.tight_layout()
     fig.savefig(str(PREVIEW_DIR / "fig4_calibration_reliability.png"), dpi=160)
     plt.close(fig)
 
-    print("[OK] Созданы 4 графика: fig1..fig4 в", PREVIEW_DIR)
+    print("[OK] Generated 4 figures: fig1..fig4 in", PREVIEW_DIR)
 
 
 def main() -> None:

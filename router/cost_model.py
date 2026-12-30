@@ -1,4 +1,8 @@
-"""Построение поверхности сопротивления и направленных рёбер 8-графа из layers_vN.npz и cost_config.yaml."""
+"""Build traversal resistance surfaces and 8-graph directed edges from layers_vN.npz & cost_config.yaml.
+
+[RU] Построение поверхности сопротивления и направленных рёбер 8-графа
+из layers_vN.npz и cost_config.yaml.
+"""
 
 from __future__ import annotations
 
@@ -28,7 +32,10 @@ _PROB_CLIP_EPS: float = 1e-9
 
 
 def load_config(path: str | Path) -> dict[str, Any]:
-    """Загрузить и провалидировать YAML-конфигурацию модели стоимости, вернув словарь."""
+    """Load and validate the cost model YAML configuration, returning a plain dictionary.
+
+    [RU] Загрузить и провалидировать YAML-конфигурацию модели стоимости, вернув словарь.
+    """
     with open(path, encoding="utf-8") as f:
         raw = yaml.safe_load(f)
     CostConfig.model_validate(raw)
@@ -36,7 +43,10 @@ def load_config(path: str | Path) -> dict[str, Any]:
 
 
 def load_layers(path: str | Path) -> dict[str, np.ndarray]:
-    """Загрузить примитивы из layers_vN.npz в словарь numpy-массивов."""
+    """Load raster primitives from layers_vN.npz into a dictionary of NumPy arrays.
+
+    [RU] Загрузить примитивы из layers_vN.npz в словарь numpy-массивов.
+    """
     with np.load(path, allow_pickle=False) as data:
         return {k: data[k] for k in data.files}
 
@@ -65,7 +75,10 @@ def tobler_speed_ms(
     slope_decay: float,
     optimal_slope: float,
 ) -> np.ndarray | float:
-    """Единая формула скорости Тоблера v(S) = v_0 * exp(-k * |S - S_opt|) в м/с."""
+    """Unified Tobler hiking speed formula v(S) = v_0 * exp(-k * |S - S_opt|) in m/s.
+
+    [RU] Единая формула скорости Тоблера v(S) = v_0 * exp(-k * |S - S_opt|) в м/с.
+    """
     if isinstance(slope, np.ndarray):
         return base_speed_ms * np.exp(-slope_decay * np.abs(slope - optimal_slope))
     return base_speed_ms * math.exp(-slope_decay * abs(float(slope) - optimal_slope))
@@ -79,7 +92,10 @@ def entropic_bernoulli_cost_from_logs(
     w_zherep: float,
     theta_per_second: float,
 ) -> np.ndarray | float:
-    """Энтропийная мера риска (logaddexp) по предвычисленным log(1-p) и log(p)."""
+    """Entropic risk measure (via logaddexp) from precomputed log(1 - p) and log(p).
+
+    [RU] Энтропийная мера риска (logaddexp) по предвычисленным log(1-p) и log(p).
+    """
     val = np.logaddexp(
         log_1mp + theta_per_second * travel_time_s * w_esa,
         log_p + theta_per_second * travel_time_s * w_zherep,
@@ -96,7 +112,10 @@ def entropic_bernoulli_cost(
     w_zherep: float,
     theta_per_second: float,
 ) -> np.ndarray | float:
-    """Единая формула энтропийного риска Бернулли c_v^theta для графа и supercover-сглаживания."""
+    """Unified Bernoulli entropic risk cost c_v^theta shared by graph construction and supercover.
+
+    [RU] Единая формула энтропийного риска Бернулли c_v^theta для графа и supercover-сглаживания.
+    """
     if isinstance(p_zherep, np.ndarray):
         p_clip = np.clip(p_zherep.astype(np.float64), _PROB_CLIP_EPS, 1.0 - _PROB_CLIP_EPS)
         return entropic_bernoulli_cost_from_logs(
@@ -124,7 +143,10 @@ def compute_w_esa(
     layers: RasterLayers | Mapping[str, np.ndarray],
     cfg: CostConfig | Mapping[str, Any],
 ) -> np.ndarray:
-    """Вычислить базовую гладкую стоимость по долям классов ESA WorldCover."""
+    """Compute the smooth baseline traversal resistance from ESA WorldCover class fractions.
+
+    [RU] Вычислить базовую гладкую стоимость по долям классов ESA WorldCover.
+    """
     parsed_cfg = CostConfig.ensure(cfg)
     dem = layers["dem"]
     esa_frac = layers["esa_frac"].astype(np.float64)
@@ -141,13 +163,16 @@ def compute_w_esa(
         w_esa += f * w
         frac_sum += f
 
-    # Если сумма долей чуть меньше 1.0 (краевые/смешанные эффекты), дополняем лугом по умолчанию
+    # If class fractions sum to slightly under 1.0 (edge/mixed cells), pad with default meadow weight.
+    # [RU] Если сумма долей чуть меньше 1.0 (краевые/смешанные эффекты),
+    # [RU] дополняем лугом по умолчанию.
     rem = np.clip(1.0 - frac_sum, 0.0, 1.0)
     w_esa += rem * default_w
     return np.maximum(w_esa, eta_min)
 
 
-# Псевдоним для обратной совместимости
+# Backward-compatibility alias.
+# [RU] Псевдоним для обратной совместимости.
 _compute_w_esa = compute_w_esa
 
 
@@ -155,7 +180,10 @@ def compute_impassable_mask(
     layers: RasterLayers | Mapping[str, np.ndarray],
     cfg: CostConfig | Mapping[str, Any],
 ) -> np.ndarray:
-    """Единый источник истины для расчёта булевой маски жёстких барьеров (inf)."""
+    """Single Source of Truth for computing the boolean mask of hard impassable barriers (inf).
+
+    [RU] Единый источник истины для расчёта булевой маски жёстких барьеров (inf).
+    """
     parsed_cfg = CostConfig.ensure(cfg)
     barriers = parsed_cfg.barriers
 
@@ -188,7 +216,10 @@ def compute_impassable_mask(
 
 
 def compute_connected_components(impassable: np.ndarray) -> tuple[np.ndarray, int]:
-    """Вычислить 4-связные компоненты проходимых ячеек и ID крупнейшей компоненты."""
+    """Compute 4-connected components of passable cells and the ID of the largest component.
+
+    [RU] Вычислить 4-связные компоненты проходимых ячеек и ID крупнейшей компоненты.
+    """
     passable = ~np.asarray(impassable, dtype=np.bool_)
     comp4, _ = label(passable, structure=STRUCT4)
     comp4 = comp4.astype(np.int32)
@@ -204,7 +235,13 @@ def ensure_consistent_components(
     layers: RasterLayers | Mapping[str, np.ndarray],
     cfg: CostConfig | Mapping[str, Any],
 ) -> tuple[np.ndarray, int, bool]:
-    """Проверить согласованность предрасчитанного component_id с текущей маской барьеров.
+    """Verify consistency of precomputed component_id against the current barrier mask.
+
+    If barrier settings in cost_config.yaml changed relative to layers_vN.npz,
+    automatically recomputes 4-connected components and emits a warning log.
+
+    [RU]
+    Проверить согласованность предрасчитанного component_id с текущей маской барьеров.
 
     Если барьеры в cost_config.yaml изменились относительно layers_vN.npz,
     автоматически пересчитывает 4-связные компоненты и пишет предупреждение в лог.
@@ -232,7 +269,10 @@ def compute_resistance(
     cfg: CostConfig | Mapping[str, Any],
     mode: str | RoutingMode = RoutingMode.ESA,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Вычислить матрицу сопротивления eta(v) и булеву маску жёстких барьеров."""
+    """Compute the traversal resistance matrix eta(v) and hard-barrier boolean mask.
+
+    [RU] Вычислить матрицу сопротивления eta(v) и булеву маску жёстких барьеров.
+    """
     routing_mode = parse_routing_mode(mode)
     parsed_cfg = CostConfig.ensure(cfg)
 
@@ -272,9 +312,16 @@ def build_graph(
     mode: str | RoutingMode = RoutingMode.ESA,
     theta_per_hour: float | None = None,
 ) -> RoutingGraph:
-    """Построить 8 направленных массивов стоимости ребра (8, H, W) в секундах (float32).
+    """Build 8 directed edge-cost arrays of shape (8, H, W) in seconds (float32).
 
-    При mode='ml' и theta_per_hour > 0 использует энтропийный риск (logaddexp по модели Бернулли P_zherep).
+    For mode='ml' with theta_per_hour > 0, applies the entropic risk measure
+    (logaddexp over the Bernoulli P_zherep model).
+
+    [RU]
+    Построить 8 направленных массивов стоимости ребра (8, H, W) в секундах (float32).
+
+    При mode='ml' и theta_per_hour > 0 использует энтропийный риск
+    (logaddexp по модели Бернулли P_zherep).
     """
     routing_mode = parse_routing_mode(mode)
     parsed_cfg = CostConfig.ensure(cfg)
@@ -385,7 +432,8 @@ def build_graph(
             cost = eta_uv * step_len / v_ms + water_entry_penalty[r0_dst:r1_dst, c0_dst:c1_dst]
 
         invalid = impassable[r0_src:r1_src, c0_src:c1_src] | impassable[r0_dst:r1_dst, c0_dst:c1_dst]
-        # Запрет диагонального срезания углов мимо непроходимой ортогональной ячейки
+        # Prevent diagonal corner-cutting past an impassable orthogonal neighbor.
+        # [RU] Запрет диагонального срезания углов мимо непроходимой ортогональной ячейки.
         if dr != 0 and dc != 0:
             invalid |= impassable[r0_dst:r1_dst, c0_src:c1_src] | impassable[r0_src:r1_src, c0_dst:c1_dst]
 
@@ -398,7 +446,8 @@ def build_graph(
         water_entry_penalty=water_entry_penalty.astype(np.float32),
         cell_size_m=cell_size_m,
         eta_min=eta_min,
-        # Небольшой запас (+1e-6) компенсирует округление float32 при хранении рёбер
+        # Small safety margin (+1e-6) compensates for float32 rounding when storing edge costs.
+        # [RU] Небольшой запас (+1e-6) компенсирует округление float32 при хранении рёбер.
         max_speed_ms=base_speed_ms * (1.0 + 1e-6),
         theta_per_hour=theta_val,
         use_entropic=use_entropic,
@@ -416,7 +465,12 @@ def snap_to_passable(
     max_radius: int = 15,
     cell_size_m: float = 30.0,
 ) -> tuple[int, int, float] | None:
-    """Привязать (r, c) к ближайшей проходимой ячейке целевой 4-связной компоненты.
+    """Snap (r, c) to the nearest passable cell in the target 4-connected component.
+
+    Returns (row, col, dist_m), where dist_m is the Euclidean snapping distance in meters.
+
+    [RU]
+    Привязать (r, c) к ближайшей проходимой ячейке целевой 4-связной компоненты.
 
     Возвращает (row, col, dist_m), где dist_m — евклидово расстояние привязки в метрах.
     """

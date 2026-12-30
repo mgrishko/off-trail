@@ -1,4 +1,15 @@
-"""Фабрика FastAPI-приложения (Application Factory) и точка входа для uvicorn (app.main:app).
+"""FastAPI application factory and uvicorn entrypoint (app.main:app).
+
+Endpoints:
+  GET  /                    -> static/index.html (Leaflet SPA)
+  GET  /health              -> service health, data version, grid size, modes
+  GET  /meta                -> bbox, EPSG:3857 overlays, presets, disclaimer
+  GET  /overlays/{filename} -> PNG overlay (allowlisted *.png from data/artifacts/)
+  POST /route               -> route calculation (both / ml / esa / tobler), GeoJSON, profile, flags
+  POST /gpx                 -> stateless GPX export (gpxpy)
+
+[RU]
+Фабрика FastAPI-приложения (Application Factory) и точка входа для uvicorn (app.main:app).
 
 Эндпоинты:
   GET  /                    -> static/index.html (Leaflet SPA)
@@ -28,12 +39,16 @@ from app.service import RoutingService
 from app.settings import DEFAULT_STATIC_DIR, AppSettings
 from router.smoothing import format_duration_hm
 
-# Псевдоним для обратной совместимости
+# Backward-compatibility alias.
+# [RU] Псевдоним для обратной совместимости.
 _fmt_hm = format_duration_hm
 
 
 def _sanitize_non_finite(obj: object) -> object:
-    """Рекурсивно заменить NaN/Inf на строки, чтобы JSONResponse(allow_nan=False) не падал с 500."""
+    """Recursively replace NaN/Inf with strings so JSONResponse(allow_nan=False) never raises 500.
+
+    [RU] Рекурсивно заменить NaN/Inf на строки, чтобы JSONResponse(allow_nan=False) не падал с 500.
+    """
     if isinstance(obj, float) and not math.isfinite(obj):
         return str(obj)
     if isinstance(obj, dict):
@@ -48,7 +63,10 @@ def create_app(
     *,
     service: RoutingService | None = None,
 ) -> FastAPI:
-    """Создать изолированный экземпляр FastAPI с Dependency Injection без глобального state."""
+    """Create an isolated FastAPI instance with Dependency Injection and no global state.
+
+    [RU] Создать изолированный экземпляр FastAPI с Dependency Injection без глобального state.
+    """
 
     @asynccontextmanager
     async def lifespan(fastapi_app: FastAPI):

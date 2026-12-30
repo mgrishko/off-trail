@@ -1,4 +1,7 @@
-"""Безопасное сглаживание (Douglas-Peucker + Amanatides-Woo supercover) и аналитика маршрутов."""
+"""Topologically safe smoothing (Douglas-Peucker + Amanatides-Woo supercover) and route analytics.
+
+[RU] Безопасное сглаживание (Douglas-Peucker + Amanatides-Woo supercover) и аналитика маршрутов.
+"""
 
 from __future__ import annotations
 
@@ -20,7 +23,14 @@ def supercover_ray_cells(
     r1: int,
     c1: int,
 ) -> list[tuple[int, int, float]]:
-    """Обход ячеек отрезка алгоритмом Amanatides-Woo (supercover) с долями dt вдоль хорды.
+    """Traverse grid cells along a chord using Amanatides-Woo supercover with fractional lengths dt.
+
+    Returns a list of (row, col, dt) tuples where sum(dt) == 1.0. When the ray passes exactly
+    through a grid vertex, both orthogonally adjacent cells are emitted with dt == 0.0 to
+    prevent diagonal corner-cutting.
+
+    [RU]
+    Обход ячеек отрезка алгоритмом Amanatides-Woo (supercover) с долями dt вдоль хорды.
 
     Возвращает список (row, col, dt), где sum(dt) == 1.0. При прохождении ровно через узел сетки
     посещаются обе смежные ортогональные ячейки (dt == 0.0), чтобы исключить диагональные утечки.
@@ -30,7 +40,8 @@ def supercover_ray_cells(
     if r == tr and c == tc:
         return [(r, c, 1.0)]
 
-    # Трассируем из центра ячейки (c + 0.5, r + 0.5) в центр (tc + 0.5, tr + 0.5)
+    # Trace from cell center (c + 0.5, r + 0.5) to target center (tc + 0.5, tr + 0.5).
+    # [RU] Трассируем из центра ячейки (c + 0.5, r + 0.5) в центр (tc + 0.5, tr + 0.5).
     dc = tc - c
     dr = tr - r
     step_c = 1 if dc > 0 else (-1 if dc < 0 else 0)
@@ -50,7 +61,8 @@ def supercover_ray_cells(
         if step_c != 0 and step_r != 0 and abs(t_max_c - t_max_r) <= eps:
             t_next = min(1.0, 0.5 * (t_max_c + t_max_r))
             cells.append((r, c, max(0.0, t_next - t_prev)))
-            # Фиксируем оба ортогональных соседа угла, чтобы исключить corner-cutting
+            # Record both orthogonal corner neighbors to prevent diagonal corner-cutting.
+            # [RU] Фиксируем оба ортогональных соседа угла, чтобы исключить corner-cutting.
             cells.append((r, c + step_c, 0.0))
             cells.append((r + step_r, c, 0.0))
             c += step_c
@@ -76,7 +88,10 @@ def supercover_ray_cells(
 
 
 def _douglas_peucker_indices(coords: np.ndarray, epsilon_px: float) -> list[int]:
-    """Вернуть отсортированные индексы опорных точек алгоритма Дугласа-Пейкера."""
+    """Return sorted keypoint indices produced by the Douglas-Peucker algorithm.
+
+    [RU] Вернуть отсортированные индексы опорных точек алгоритма Дугласа-Пейкера.
+    """
     n = len(coords)
     if n <= 2:
         return list(range(n))
@@ -136,7 +151,10 @@ def _segment_supercover_cost(
     p_zherep: np.ndarray | None = None,
     w_zherep: float = 15.0,
 ) -> float | None:
-    """Оценить проходимость и стоимость упрощённого отрезка через supercover."""
+    """Evaluate passability and traversal cost of a simplified chord via supercover.
+
+    [RU] Оценить проходимость и стоимость упрощённого отрезка через supercover.
+    """
     cells = supercover_ray_cells(r0, c0, r1, c1)
     for cr, cc, _ in cells:
         if impassable[cr, cc]:
@@ -146,7 +164,8 @@ def _segment_supercover_cost(
     if chord_m <= 0.0:
         return 0.0
 
-    # Высота линейно интерполируется вдоль хорды между центрами ячеек
+    # Elevation is linearly interpolated along the chord between cell centers.
+    # [RU] Высота линейно интерполируется вдоль хорды между центрами ячеек.
     chord_slope = (float(dem[r1, c1]) - float(dem[r0, c0])) / chord_m
     v_ms = tobler_speed_ms(chord_slope, base_speed_ms, slope_decay, optimal_slope)
 
@@ -191,7 +210,11 @@ def smooth_route_supercover(
     graph: RoutingGraph | Mapping[str, Any],
     cfg: CostConfig | Mapping[str, Any],
 ) -> tuple[np.ndarray, np.ndarray, float]:
-    """Безопасное сглаживание Дугласа-Пейкера + supercover с контролем роста стоимости <= max_cost_increase_pct."""
+    """Safe Douglas-Peucker + supercover smoothing bounded by max_cost_increase_pct.
+
+    [RU] Безопасное сглаживание Дугласа-Пейкера + supercover с контролем роста стоимости
+    <= max_cost_increase_pct.
+    """
     n = len(rows)
     if n <= 1:
         return rows.copy(), cols.copy(), 0.0
@@ -229,7 +252,9 @@ def smooth_route_supercover(
     p_zherep = layers.get("p_zherep") if use_entropic else None
     w_zherep = float(graph.get("w_zherep", parsed_cfg.ml_zherep.w_zherep))
 
-    # Итеративно принимаем упрощённые хорды; при нарушении барьера или лимита цены откатываемся к сырым узлам
+    # Iteratively accept simplified chords; revert to raw grid nodes on barrier hit or cost overrun.
+    # [RU] Итеративно принимаем упрощённые хорды; при нарушении барьера или лимита цены
+    # [RU] откатываемся к сырым узлам.
     accepted_indices: list[int] = [cand_indices[0]]
     smoothed_cost = 0.0
 
@@ -283,7 +308,10 @@ def compute_route_stats(
     layers: RasterLayers | Mapping[str, np.ndarray],
     cell_size_m: float = 30.0,
 ) -> dict[str, Any]:
-    """Векторизованно собрать сводную статистику маршрута и высотный профиль."""
+    """Vectorized computation of summary route statistics and elevation profile.
+
+    [RU] Векторизованно собрать сводную статистику маршрута и высотный профиль.
+    """
     dem = layers["dem"]
     trail_or_road = layers["trail"].astype(np.bool_) | layers["road"].astype(np.bool_)
     water = layers["water"].astype(np.bool_)
@@ -375,7 +403,11 @@ def compute_zherep_exposure(
     cell_size_m: float = 30.0,
     threshold: float = 0.5,
 ) -> tuple[float, float]:
-    """Средняя эффективная P_zherep и длина (м) участков P_zherep >= threshold вне троп в субальпике."""
+    """Mean effective P_zherep and off-trail subalpine length (m) where P_zherep >= threshold.
+
+    [RU] Средняя эффективная P_zherep и длина (м) участков P_zherep >= threshold
+    вне троп в субальпике.
+    """
     n = len(rows)
     if n == 0:
         return 0.0, 0.0
@@ -404,7 +436,10 @@ def classify_route_segments(
     steep_deg_threshold: float = 25.0,
     zherep_threshold: float = 0.5,
 ) -> tuple[list[SegmentKind], dict[str, float]]:
-    """Классифицировать каждый шаг маршрута по приоритету рисков и подсчитать длины (м)."""
+    """Classify each route step by risk priority and accumulate segment lengths (m).
+
+    [RU] Классифицировать каждый шаг маршрута по приоритету рисков и подсчитать длины (м).
+    """
     n = len(rows)
     if n <= 1:
         return [], {"zherep_p50_m": 0.0, "high_unc_m": 0.0, "steep_gt25_m": 0.0}
@@ -450,10 +485,13 @@ def classify_route_segments(
 
 
 def format_duration_hm(time_min: float) -> str:
-    """Отформатировать длительность в минутах как 'Xч YYм' с переносом 60 минут в час."""
+    """Format duration in minutes as 'Xh YYm', carrying 60 rounded minutes into the next hour.
+
+    [RU] Отформатировать длительность в минутах как 'Xh YYm' с переносом 60 минут в час.
+    """
     hrs = int(time_min // 60)
     mins = int(round(time_min % 60))
     if mins == 60:
         hrs += 1
         mins = 0
-    return f"{hrs}ч {mins:02d}м"
+    return f"{hrs}h {mins:02d}m"

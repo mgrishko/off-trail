@@ -1,4 +1,7 @@
-"""Сборка временного ESA-only артефакта layers_v0_esa.npz и проверка 4-связности графа."""
+"""Build the temporary ESA-only layers_v0_esa.npz artifact and verify 4-connected graph components.
+
+[RU] Сборка временного ESA-only артефакта layers_v0_esa.npz и проверка 4-связности графа.
+"""
 
 from __future__ import annotations
 
@@ -19,13 +22,13 @@ AFFINE_30M = np.array([30.0, 0.0, 300000.0, 0.0, -30.0, 5346000.0], dtype=np.flo
 CRS_STR = np.array("EPSG:32635")
 
 MAIN_PEAKS = [
-    ("Говерла (2061 м)", 295, 469),
-    ("Петрос (2020 м)", 245, 276),
-    ("Шпиці (1863 м)", 429, 632),
-    ("Піп Іван Чорногірський (2028 м)", 725, 772),
-    ("Бребенескул (2038 м)", 533, 660),
-    ("Туркул (1933 м)", 434, 541),
-    ("Ребра (2001 м)", 481, 609),
+    ("Hoverla (2061 m)", 295, 469),
+    ("Petros (2020 m)", 245, 276),
+    ("Shpytsi (1863 m)", 429, 632),
+    ("Pip Ivan Chornohirskyi (2028 m)", 725, 772),
+    ("Brebeneskul (2038 m)", 533, 660),
+    ("Turkul (1933 m)", 434, 541),
+    ("Rebra (2001 m)", 481, 609),
 ]
 
 
@@ -38,7 +41,10 @@ def compute_impassable(
     cfg: dict,
     esa_frac_80: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Построить маску жёстких барьеров (inf) строго по config/cost_config.yaml."""
+    """Build the hard-barrier (inf) mask strictly following config/cost_config.yaml.
+
+    [RU] Построить маску жёстких барьеров (inf) строго по config/cost_config.yaml.
+    """
     barriers = cfg["barriers"]
     impassable = np.zeros(slope_max.shape, dtype=np.bool_)
 
@@ -68,7 +74,10 @@ def snap_in_component(
     target_comp: int,
     max_radius: int = 15,
 ) -> tuple[int, int, float] | None:
-    """Найти ближайшую проходимую ячейку из целевой компоненты связности."""
+    """Snap to the nearest passable cell belonging to the target connected component.
+
+    [RU] Найти ближайшую проходимую ячейку из целевой компоненты связности.
+    """
     h, w = component_id.shape
     if 0 <= r < h and 0 <= c < w and component_id[r, c] == target_comp:
         return r, c, 0.0
@@ -135,7 +144,8 @@ def main() -> None:
     min_elev = float(cfg["subalpine"]["min_elevation_m"])
     subalpine = (dem >= min_elev).astype(np.bool_)
 
-    # Временные нулевые ML-слои для базового ESA-only артефакта v0
+    # Temporary zeroed ML layers for the baseline ESA-only v0 artifact
+    # [RU] Временные нулевые ML-слои для базового ESA-only артефакта v0
     p_zherep = np.zeros(EXPECTED_SHAPE, dtype=np.float32)
     unc_ens = np.zeros(EXPECTED_SHAPE, dtype=np.float32)
     clear_obs = np.zeros(EXPECTED_SHAPE, dtype=np.float32)
@@ -143,7 +153,8 @@ def main() -> None:
     impassable = compute_impassable(slope_max, cliff, lake, trail, road, cfg)
     passable = ~impassable
 
-    # При запрете срезания углов реальная связность 8-графа строго 4-связна
+    # With no diagonal corner-cutting, effective 8-grid connectivity is strictly 4-connected
+    # [RU] При запрете срезания углов реальная связность 8-графа строго 4-связна
     struct4 = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], dtype=np.int8)
     struct8 = np.ones((3, 3), dtype=np.int8)
     comp4, n_comp4 = label(passable, structure=struct4)
@@ -164,22 +175,22 @@ def main() -> None:
     cliff_on_road = int((cliff & road).sum())
     slope_gt35_on_trail = int(((slope_max > 35.0) & trail).sum())
 
-    print("=== ДИАГНОСТИКА БАЗОВЫХ СЛОЁВ v0 (ESA-only) ===")
-    print(f"Сетка: {EXPECTED_SHAPE}, всего ячеек: {passable.size}, проходимых: {int(passable.sum())} ({100.0 * passable.mean():.2f}%)")
-    print(f"Жёстких барьеров: cliff={int(cliff.sum())}, lake={int(lake.sum())}, slope>35_off_trail={int(((slope_max > 35.0) & ~(trail | road)).sum())}")
-    print(f"Перекрытие троп/дорог обрывами (cliff & trail): {cliff_on_trail} пикс. | (cliff & road): {cliff_on_road} пикс.")
-    print(f"Спасено тропами от уклона >35° (slope>35 & trail): {slope_gt35_on_trail} пикс.")
-    print(f"4-связных компонент: {n_comp4} | крупнейшая #{largest_id4}: {int(counts4[largest_id4])} ячеек ({100.0 * largest_share4:.4f}% проходимых)")
-    print(f"8-связных компонент: {n_comp8} | крупнейшая #{largest_id8}: {int(counts8[largest_id8])} ячеек ({100.0 * largest_share8:.4f}% проходимых)")
-    print("Проверка 7 главных вершин в крупнейшей 4-связной компоненте:")
+    print("=== BASE LAYERS v0 (ESA-only) DIAGNOSTICS ===")
+    print(f"Grid: {EXPECTED_SHAPE}, total cells: {passable.size}, passable: {int(passable.sum())} ({100.0 * passable.mean():.2f}%)")
+    print(f"Hard barriers: cliff={int(cliff.sum())}, lake={int(lake.sum())}, slope>35_off_trail={int(((slope_max > 35.0) & ~(trail | road)).sum())}")
+    print(f"Cliff overlap with trails/roads (cliff & trail): {cliff_on_trail} px | (cliff & road): {cliff_on_road} px")
+    print(f"Trail overrides of slope >35° (slope>35 & trail): {slope_gt35_on_trail} px")
+    print(f"4-connected components: {n_comp4} | largest #{largest_id4}: {int(counts4[largest_id4])} cells ({100.0 * largest_share4:.4f}% of passable)")
+    print(f"8-connected components: {n_comp8} | largest #{largest_id8}: {int(counts8[largest_id8])} cells ({100.0 * largest_share8:.4f}% of passable)")
+    print("Check of 7 main peaks in largest 4-connected component:")
     for pname, r, c in MAIN_PEAKS:
         direct_cid = int(comp4[r, c])
         snapped = snap_in_component(r, c, comp4, largest_id4, max_radius=15)
         if direct_cid == largest_id4:
-            status = f"OK (в основной компоненте, H={dem[r, c]:.1f}м, cliff={bool(cliff[r, c])}, slope_max={slope_max[r, c]:.1f}°)"
+            status = f"OK (in main component, H={dem[r, c]:.1f}m, cliff={bool(cliff[r, c])}, slope_max={slope_max[r, c]:.1f}°)"
         elif snapped is not None:
             sr, sc, dist_m = snapped
-            status = f"SNAP -> ({sr}, {sc}) смещение {dist_m:.1f}м (исходно cid={direct_cid}, cliff={bool(cliff[r, c])}, slope_max={slope_max[r, c]:.1f}°)"
+            status = f"SNAP -> ({sr}, {sc}) offset {dist_m:.1f}m (orig cid={direct_cid}, cliff={bool(cliff[r, c])}, slope_max={slope_max[r, c]:.1f}°)"
         else:
             status = f"ISOLATED! cid={direct_cid}"
         print(f"  - {pname:32s} ({r}, {c}): {status}")
@@ -207,7 +218,7 @@ def main() -> None:
         crs=CRS_STR,
     )
     size_mb = OUT_PATH.stat().st_size / (1024 * 1024)
-    print(f"Сохранён артефакт: {OUT_PATH} ({size_mb:.2f} МБ)")
+    print(f"Saved artifact: {OUT_PATH} ({size_mb:.2f} MB)")
 
 
 if __name__ == "__main__":

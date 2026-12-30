@@ -1,4 +1,26 @@
-"""Генерация научно чистых целевых ориентиров разметки QGIS (без утечек ML/S2/ESA/test).
+"""Generate leakage-free QGIS labeling targets (no ML/S2/ESA/test inputs).
+
+Uses ONLY:
+  - data/qgis/spatial_blocks_2km.gpkg (strictly split == 'train')
+  - data/qgis/train_polygons_pilot.gpkg
+  - data/qgis/landmarks_peaks.gpkg
+  - data/processed/chornohora_fabdem_30m.tif
+  - data/processed/fabdem_derivatives.npz (slope_deg, aspect_cos)
+  - data/raw/gpx/curated/gpx_labeling_coverage.json
+  - data/raw/gpx/curated/personal_24_tracks.gpkg (season == 'summer')
+  - data/raw/gpx/curated/osm_public_2019plus_tracks.gpkg
+
+Does NOT read or use: p_zherep_pilot.tif, unc_ens_pilot.tif, Sentinel-2,
+chornohora_esa_frac_30m.tif, test_cells_blind_150.gpkg, test_cells_strata_key.csv.
+
+Outputs:
+  - data/qgis/todo_train_blocks_priority.gpkg (24 priority train blocks)
+  - data/qgis/todo_labeling_pins.gpkg         (55 numbered pins: 15 HN + 40 ZH)
+  - data/qgis/labeling_targets_overview.png   (overview map)
+  - PNG copy to the current chat artifact directory (if ARTIFACT_PNG_OUT is set)
+
+[RU]
+Генерация научно чистых целевых ориентиров разметки QGIS (без утечек ML/S2/ESA/test).
 
 Использует ТОЛЬКО:
   - data/qgis/spatial_blocks_2km.gpkg (строго split == 'train')
@@ -58,7 +80,8 @@ ARTIFACT_PNG: Path | None = Path(os.environ["ARTIFACT_PNG_OUT"]) if os.environ.g
 
 TARGET_EPSG = 32635
 
-# Явно разрешённые входы (защита от утечек)
+# Explicitly whitelisted inputs (data-leakage safeguard).
+# [RU] Явно разрешённые входы (защита от утечек)
 BLOCKS_PATH = QGIS_DIR / "spatial_blocks_2km.gpkg"
 POLYS_PATH = QGIS_DIR / "train_polygons_pilot.gpkg"
 PEAKS_PATH = QGIS_DIR / "landmarks_peaks.gpkg"
@@ -69,20 +92,21 @@ PERS_GPX_PATH = GPX_DIR / "personal_24_tracks.gpkg"
 OSM_GPX_PATH = GPX_DIR / "osm_public_2019plus_tracks.gpkg"
 
 KEY_PEAKS = {
-    "Говерла",
-    "Петрос",
-    "Ребра",
-    "Шпиці",
-    "Гутин Томнатик",
-    "Піп Іван Чорногірський",
-    "Брескул",
-    "Пожижевська",
-    "Туркул",
-    "Дземброня",
-    "Смотрич",
+    "Hoverla",
+    "Petros",
+    "Rebra",
+    "Shpytsi",
+    "Hutyn Tomnatyk",
+    "Pip Ivan Chornohirskyi",
+    "Breskul",
+    "Pozhyzhevska",
+    "Turkul",
+    "Dzembronia",
+    "Smotrych",
 }
 
-# Фиксированные квоты ZH по приоритетным блокам (итого ровно 40)
+# Fixed dwarf pine (zherep) quotas across priority blocks (total exactly 40).
+# [RU] Фиксированные квоты ZH по приоритетным блокам (итого ровно 40)
 P1_IDS = [47, 65, 35, 74, 48, 32]
 P2_IDS = [19, 31, 94, 22, 29, 10, 27, 85, 64]
 P3_IDS = [67, 78, 46, 43]
@@ -103,7 +127,7 @@ ZH_QUOTAS: dict[int, int] = {
 def read_ogr_features(path: Path) -> list[dict]:
     ds = ogr.Open(str(path), 0)
     if ds is None:
-        raise RuntimeError(f"Не удалось открыть {path}")
+        raise RuntimeError(f"Failed to open {path}")
     lyr = ds.GetLayer(0)
     feats = []
     for f in lyr:
@@ -133,7 +157,7 @@ def write_gpkg(path: Path, layer_name: str, geom_type: int, field_defs: list[tup
     drv = ogr.GetDriverByName("GPKG")
     ds = drv.CreateDataSource(str(path))
     if ds is None:
-        raise RuntimeError(f"Не удалось создать {path}")
+        raise RuntimeError(f"Failed to create {path}")
     srs = make_srs()
     lyr = ds.CreateLayer(layer_name, srs=srs, geom_type=geom_type)
     for fname, ftype, width in field_defs:
@@ -191,7 +215,8 @@ def collect_block_candidates(
     cc = cc + c_lo
     xs, ys = rc_to_xy(rr, cc, gt)
 
-    # Ограничиваем число дорогостоящих проверок shapely на очень плотных блоках (равномерный шаг)
+    # Cap expensive Shapely checks on very dense blocks via uniform striding.
+    # [RU] Ограничиваем число дорогостоящих проверок shapely на очень плотных блоках (равномерный шаг)
     if len(rr) > 400:
         step = max(1, len(rr) // 400)
         rr = rr[::step]
@@ -304,17 +329,18 @@ def build_priority_blocks(
         by_id[bid] = info
 
     priority_rows: list[dict] = []
-    # Проверяем точное соответствие ожидаемым группам из плана
+    # Verify exact correspondence with the planned priority groups.
+    # [RU] Проверяем точное соответствие ожидаемым группам из плана
     specs = [
-        ("P1_personal_gpx", P1_IDS, "Пустой блок + твой летний GPX"),
-        ("P2_osm_gpx", P2_IDS, "Пустой блок + открытый OSM GPX (>=2019)"),
-        ("P3_empty_subalpine", P3_IDS, "Крупный пустой субальпийский блок"),
-        ("P4_low_count", P4_IDS, "Уже есть 1 полигон жерепа — добрать ещё 1"),
+        ("P1_personal_gpx", P1_IDS, "Empty block + personal summer GPX"),
+        ("P2_osm_gpx", P2_IDS, "Empty block + public OSM GPX (>=2019)"),
+        ("P3_empty_subalpine", P3_IDS, "Large empty subalpine block"),
+        ("P4_low_count", P4_IDS, "1 zherep polygon present — add 1 more"),
     ]
     for prio, ids, base_hint in specs:
         for bid in ids:
             b = by_id[bid]
-            assert b["split"] == "train", f"Блок {bid} не в train!"
+            assert b["split"] == "train", f"Block {bid} is not in train!"
             if prio == "P1_personal_gpx":
                 assert b["done_pm"] == 0 and b["has_pers"] and b["px_1500_1800"] >= 500, (bid, b["done_pm"], b["has_pers"], b["px_1500_1800"])
             elif prio == "P2_osm_gpx":
@@ -338,13 +364,13 @@ def build_priority_blocks(
                 "h_max": b["h_max"],
                 "gpx_tag": b["gpx_tag"],
                 "label_text": f"#{bid} {b['near_peak']} (+{goal})",
-                "hint": f"{base_hint}; пояс 1500–1800 м: {b['px_1500_1800']} пикс.; добрать +{goal} жереп",
+                "hint": f"{base_hint}; 1500-1800 m belt: {b['px_1500_1800']} px; add +{goal} zherep",
                 "geom": b["geom"],
             }
             priority_rows.append(row)
 
-    assert len(priority_rows) == 24, f"Ожидалось 24 приоритетных блока, получено {len(priority_rows)}"
-    assert sum(r["add_pm_goal"] for r in priority_rows) == 40, "Сумма квот ZH должна быть ровно 40"
+    assert len(priority_rows) == 24, f"Expected 24 priority blocks, got {len(priority_rows)}"
+    assert sum(r["add_pm_goal"] for r in priority_rows) == 40, "Sum of ZH quotas must be exactly 40"
     return priority_rows, by_id
 
 
@@ -400,12 +426,14 @@ def render_overview_png(
     fig.patch.set_facecolor("#11161c")
     ax.set_facecolor("#11161c")
 
-    # 1. Чистый рельеф FABDEM: hillshade + мягкая заливка >= 1200 м
+    # 1. Pure FABDEM terrain: hillshade + soft fill for >= 1200 m.
+    # [RU] 1. Чистый рельеф FABDEM: hillshade + мягкая заливка >= 1200 м
     ax.imshow(hill, cmap="gray", extent=extent, origin="upper", alpha=0.82, zorder=1)
     sub_dem = np.ma.masked_where(dem < 1200.0, dem)
     im = ax.imshow(sub_dem, cmap="terrain", vmin=1200.0, vmax=2060.0, extent=extent, origin="upper", alpha=0.35, zorder=2)
 
-    # 2. Все блоки spatial_blocks_2km
+    # 2. All spatial_blocks_2km blocks.
+    # [RU] 2. Все блоки spatial_blocks_2km
     prio_map = {r["block_id"]: r for r in priority_rows}
     prio_colors = {
         "P1_personal_gpx": "#ff00e5",
@@ -434,7 +462,8 @@ def render_overview_png(
         else:
             ax.plot(x, y, color="#00e676", linewidth=0.45, alpha=0.38, zorder=3)
 
-    # 3. Приоритетные train-блоки
+    # 3. Priority train blocks.
+    # [RU] 3. Приоритетные train-блоки
     for r in priority_rows:
         g = r["geom"]
         x, y = g.exterior.xy
@@ -454,7 +483,8 @@ def render_overview_png(
             zorder=5,
         )
 
-    # 4. Личные летние GPX-треки
+    # 4. Personal summer GPX tracks.
+    # [RU] 4. Личные летние GPX-треки
     for tr in pers_tracks:
         if tr.get("season") != "summer" or tr["geom"] is None:
             continue
@@ -464,7 +494,8 @@ def render_overview_png(
             lx, ly = ln.xy
             ax.plot(lx, ly, color="#ff4081", linewidth=0.85, alpha=0.72, zorder=5)
 
-    # 5. Существующие полигоны разметки (маленькие точки)
+    # 5. Existing labeled polygons (small markers).
+    # [RU] 5. Существующие полигоны разметки (маленькие точки)
     pm_xy = []
     neg_xy = []
     for p in polys:
@@ -480,7 +511,8 @@ def render_overview_png(
         nx, ny = zip(*neg_xy)
         ax.scatter(nx, ny, s=16, c="#29b6f6", edgecolors="#ffffff", linewidths=0.35, alpha=0.8, zorder=6)
 
-    # 6. Главные вершины
+    # 6. Major peaks.
+    # [RU] 6. Главные вершины
     for pk in peaks:
         if pk["name"] not in KEY_PEAKS:
             continue
@@ -499,7 +531,8 @@ def render_overview_png(
             zorder=8,
         )
 
-    # 7. 55 целевых точек
+    # 7. 55 target pins.
+    # [RU] 7. 55 целевых точек
     style_map = {
         "HN_meadow": ("D", "#00e5ff", 58),
         "HN_spruce": ("s", "#76ff03", 56),
@@ -529,11 +562,11 @@ def render_overview_png(
     ax.set_ylim(extent[2], extent[3])
     ax.set_aspect("equal")
     ax.tick_params(colors="#cbd5e1", labelsize=8)
-    ax.set_xlabel("UTM 35N Easting (м)", color="#cbd5e1", fontsize=9)
-    ax.set_ylabel("UTM 35N Northing (м)", color="#cbd5e1", fontsize=9)
+    ax.set_xlabel("UTM 35N Easting (m)", color="#cbd5e1", fontsize=9)
+    ax.set_ylabel("UTM 35N Northing (m)", color="#cbd5e1", fontsize=9)
     ax.set_title(
-        "Целевые ориентиры доразметки QGIS (Черногора): 24 приоритетных train-блока и 55 точек (15 HN + 40 ZH)\n"
-        "Только рельеф FABDEM и GPX-треки — БЕЗ ML/Sentinel-2/ESA/test (нулевая утечка)",
+        "QGIS Labeling Targets (Chornohora): 24 Priority Train Blocks & 55 Pins (15 HN + 40 ZH)\n"
+        "FABDEM terrain and GPX tracks only — NO ML/Sentinel-2/ESA/test (zero leakage)",
         color="#f8fafc",
         fontsize=12,
         fontweight="bold",
@@ -541,22 +574,22 @@ def render_overview_png(
     )
 
     cbar = fig.colorbar(im, ax=ax, shrink=0.58, pad=0.015)
-    cbar.set_label("Высота FABDEM (м, пояс >= 1200 м)", color="#cbd5e1", fontsize=8.5)
+    cbar.set_label("FABDEM Elevation (m, belt >= 1200 m)", color="#cbd5e1", fontsize=8.5)
     cbar.ax.tick_params(colors="#cbd5e1", labelsize=7.5)
 
     handles = [
-        mlines.Line2D([], [], color="#00e5ff", marker="D", linestyle="None", markersize=7, markerfacecolor="none", markeredgewidth=1.8, label="HN-01..05: Полонина / черничник (1580–1850 м)"),
-        mlines.Line2D([], [], color="#76ff03", marker="s", linestyle="None", markersize=7, markerfacecolor="none", markeredgewidth=1.8, label="HN-06..10: Верхний ельник (1490–1565 м)"),
-        mlines.Line2D([], [], color="#ffd600", marker="^", linestyle="None", markersize=7.5, markerfacecolor="none", markeredgewidth=1.8, label="HN-11..15: Осыпи (>=1680 м)"),
-        mlines.Line2D([], [], color="#ff00e5", marker="o", linestyle="None", markersize=7, markerfacecolor="none", markeredgewidth=1.8, label="ZH-01..40: Жереп (1540–1760 м, метки Z01..Z40)"),
-        mpatches.Patch(facecolor="none", edgecolor="#ff00e5", linewidth=2.0, label="P1: Пустой блок + твой GPX (6 блоков)"),
-        mpatches.Patch(facecolor="none", edgecolor="#ff9100", linewidth=1.8, label="P2: Пустой блок + OSM GPX >=2019 (9 блоков)"),
-        mpatches.Patch(facecolor="none", edgecolor="#00e5ff", linewidth=1.6, label="P3: Крупный пустой субальп. блок (4 блока)"),
-        mpatches.Patch(facecolor="none", edgecolor="#d500f9", linewidth=1.5, linestyle="--", label="P4: 1 полигон жерепа — добрать +1 (5 блоков)"),
-        mpatches.Patch(facecolor="#ff1744", alpha=0.22, edgecolor="#ff1744", hatch="///", label="TEST-блоки (НЕ РАЗМЕЧАТЬ полигоны!)"),
-        mlines.Line2D([], [], color="#ff4081", linewidth=1.4, label="Личные летние GPX-треки (22)"),
-        mlines.Line2D([], [], color="#ff5722", marker="o", linestyle="None", markersize=5, markeredgecolor="#fff", label="Уже размечено: жереп (24)"),
-        mlines.Line2D([], [], color="#29b6f6", marker="o", linestyle="None", markersize=5, markeredgecolor="#fff", label="Уже размечено: фон (16)"),
+        mlines.Line2D([], [], color="#00e5ff", marker="D", linestyle="None", markersize=7, markerfacecolor="none", markeredgewidth=1.8, label="HN-01..05: Subalpine meadow / bilberry (1580–1850 m)"),
+        mlines.Line2D([], [], color="#76ff03", marker="s", linestyle="None", markersize=7, markerfacecolor="none", markeredgewidth=1.8, label="HN-06..10: Upper spruce treeline (1490–1565 m)"),
+        mlines.Line2D([], [], color="#ffd600", marker="^", linestyle="None", markersize=7.5, markerfacecolor="none", markeredgewidth=1.8, label="HN-11..15: Scree / talus (>=1680 m)"),
+        mlines.Line2D([], [], color="#ff00e5", marker="o", linestyle="None", markersize=7, markerfacecolor="none", markeredgewidth=1.8, label="ZH-01..40: Dwarf pine / zherep (1540–1760 m, labels Z01..Z40)"),
+        mpatches.Patch(facecolor="none", edgecolor="#ff00e5", linewidth=2.0, label="P1: Empty block + personal GPX (6 blocks)"),
+        mpatches.Patch(facecolor="none", edgecolor="#ff9100", linewidth=1.8, label="P2: Empty block + OSM GPX >=2019 (9 blocks)"),
+        mpatches.Patch(facecolor="none", edgecolor="#00e5ff", linewidth=1.6, label="P3: Large empty subalpine block (4 blocks)"),
+        mpatches.Patch(facecolor="none", edgecolor="#d500f9", linewidth=1.5, linestyle="--", label="P4: 1 zherep polygon — add +1 (5 blocks)"),
+        mpatches.Patch(facecolor="#ff1744", alpha=0.22, edgecolor="#ff1744", hatch="///", label="TEST blocks (DO NOT label polygons!)"),
+        mlines.Line2D([], [], color="#ff4081", linewidth=1.4, label="Personal summer GPX tracks (22)"),
+        mlines.Line2D([], [], color="#ff5722", marker="o", linestyle="None", markersize=5, markeredgecolor="#fff", label="Already labeled: zherep (24)"),
+        mlines.Line2D([], [], color="#29b6f6", marker="o", linestyle="None", markersize=5, markeredgecolor="#fff", label="Already labeled: background (16)"),
     ]
     ax.legend(
         handles=handles,
@@ -573,11 +606,11 @@ def render_overview_png(
     fig.savefig(str(OUT_PNG), dpi=180, facecolor=fig.get_facecolor())
     plt.close(fig)
 
-    print(f"[OK] Обзорная карта PNG: {OUT_PNG}")
+    print(f"[OK] Overview map PNG: {OUT_PNG}")
     if ARTIFACT_PNG is not None:
         ARTIFACT_PNG.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(OUT_PNG, ARTIFACT_PNG)
-        print(f"[OK] Копия для показа:   {ARTIFACT_PNG}")
+        print(f"[OK] Display copy:     {ARTIFACT_PNG}")
 
 
 def main() -> None:
@@ -611,10 +644,12 @@ def main() -> None:
     osm_geoms = [t["geom"] for t in osm_tracks if t["geom"] is not None]
     osm_union = unary_union(osm_geoms) if osm_geoms else None
 
-    # 1. Приоритетные 24 train-блока
+    # 1. Priority 24 train blocks.
+    # [RU] 1. Приоритетные 24 train-блока
     priority_rows, blocks_by_id = build_priority_blocks(train_blocks, polys, peaks, dem, pers_ids, osm_ids)
 
-    # 2. Вспомогательные окна 3x3 на FABDEM (чистая топография)
+    # 2. Auxiliary 3x3 FABDEM windows (pure topography).
+    # [RU] 2. Вспомогательные окна 3x3 на FABDEM (чистая топография)
     valid_dem = (dem > 0).astype(np.float32)
     flat_h_mask = ((dem >= 1580.0) & (dem <= 1850.0) & (slope <= 18.0)).astype(np.float32)
     flat_h_frac = uniform_filter(flat_h_mask, size=3, mode="nearest")
@@ -631,9 +666,11 @@ def main() -> None:
     used_hn_pts: list[Point] = []
     order_num = 1
 
-    # --- 2A. HN-01..05: Высокогорные полонины / черничник (4 северные + 1 южная экспозиция) ---
+    # --- 2A. HN-01..05: High-elevation subalpine meadow (polonyna) / bilberry heath (4 N + 1 S) ---
+    # [RU] --- 2A. HN-01..05: Высокогорные полонины / черничник (4 северные + 1 южная экспозиция) ---
     meadow_pref_blocks = [35, 48, 58, 59, 65, 47, 67, 74, 96, 87]
-    # Дополним остальными train-блоками на случай нехватки
+    # Append remaining train blocks as fallback in case of shortage.
+    # [RU] Дополним остальными train-блоками на случай нехватки
     meadow_order = meadow_pref_blocks + [
         b["block_id"] for b in sorted(blocks_by_id.values(), key=lambda x: -x["px_1500_1800"])
         if b["block_id"] not in meadow_pref_blocks
@@ -657,12 +694,13 @@ def main() -> None:
             )
             if not cands:
                 continue
-            # Предпочитаем умеренную высоту ~1690 м, пологий рельеф и близость к GPX
+            # Prefer moderate elevation (~1690 m), gentle slope, and proximity to GPX.
+            # [RU] Предпочитаем умеренную высоту ~1690 м, пологий рельеф и близость к GPX
             cands.sort(key=lambda c: c["gpx_pen"] + c["slope_deg"] * 18.0 + abs(c["elev_m"] - 1690.0) * 1.5)
             chosen = (binfo, cands[0])
             break
         if chosen is None:
-            raise RuntimeError(f"Не найден кандидат для HN_meadow #{target_idx} ({need_aspect})")
+            raise RuntimeError(f"No candidate found for HN_meadow #{target_idx} ({need_aspect})")
         binfo, cand = chosen
         meadow_used_blocks.add(binfo["block_id"])
         used_hn_pts.append(cand["pt"])
@@ -670,13 +708,14 @@ def main() -> None:
         pins.append(
             make_pin_record(
                 order_num, tid, "HN_meadow", 0, "meadow/blueberry", binfo, cand,
-                f"{tid} meadow {cand['elev_m']}м {cand['aspect_ns']}",
-                f"Высокогорная полонина/черничник (0, {cand['aspect_ns']}-склон, уклон {cand['slope_deg']:.0f}°); рисуй >=3x3 клеток если чисто",
+                f"{tid} meadow {cand['elev_m']}m {cand['aspect_ns']}",
+                f"High-elevation meadow/bilberry (0, {cand['aspect_ns']}-facing, slope {cand['slope_deg']:.0f}°); draw >=3x3 cells if pure",
             )
         )
         order_num += 1
 
-    # --- 2B. HN-06..10: Верхняя граница ельника (1490–1565 м, 5 разных блоков, баланс N/S) ---
+    # --- 2B. HN-06..10: Upper spruce forest treeline (1490–1565 m, 5 blocks, N/S balance) ---
+    # [RU] --- 2B. HN-06..10: Верхняя граница ельника (1490–1565 м, 5 разных блоков, баланс N/S) ---
     cond_spruce = (dem >= 1490.0) & (dem <= 1565.0) & (slope <= 24.0) & (spruce_win_frac >= 0.99)
     spruce_candidates_blocks = sorted(
         [b for b in blocks_by_id.values() if b["px_1500_1800"] >= 150],
@@ -687,7 +726,8 @@ def main() -> None:
         ),
     )
     spruce_used_blocks: set[int] = set()
-    # Баланс макросклонов: 3 north / 2 south
+    # Macroslope balance: 3 north / 2 south.
+    # [RU] Баланс макросклонов: 3 north / 2 south
     for target_macro in ("north", "south", "north", "south", "north"):
         chosen = None
         for binfo in spruce_candidates_blocks:
@@ -704,7 +744,7 @@ def main() -> None:
             chosen = (binfo, cands[0])
             break
         if chosen is None:
-            raise RuntimeError(f"Не найден кандидат для HN_spruce ({target_macro})")
+            raise RuntimeError(f"No candidate found for HN_spruce ({target_macro})")
         binfo, cand = chosen
         spruce_used_blocks.add(binfo["block_id"])
         used_hn_pts.append(cand["pt"])
@@ -712,13 +752,14 @@ def main() -> None:
         pins.append(
             make_pin_record(
                 order_num, tid, "HN_spruce", 0, "spruce", binfo, cand,
-                f"{tid} spruce {cand['elev_m']}м",
-                f"Верхняя граница ельника (0, {cand['elev_m']} м, {binfo['macroslope']}); отличи смереку от жерепа на Google/Esri",
+                f"{tid} spruce {cand['elev_m']}m",
+                f"Upper spruce treeline (0, {cand['elev_m']} m, {binfo['macroslope']}); distinguish spruce from zherep on Google/Esri",
             )
         )
         order_num += 1
 
-    # --- 2C. HN-11..15: Высокие осыпи / камни (>=1680 м, крутые склоны >=28°) ---
+    # --- 2C. HN-11..15: High-elevation scree & talus (>=1680 m, steep slopes >=28°) ---
+    # [RU] --- 2C. HN-11..15: Высокие осыпи / камни (>=1680 м, крутые склоны >=28°) ---
     cond_scree = (dem >= 1680.0) & (slope >= 28.0) & (slope_mean3 >= 24.0)
     scree_pref_blocks = [66, 59, 35, 65, 58, 72, 79, 47, 67, 81, 95]
     scree_order = scree_pref_blocks + [
@@ -742,7 +783,7 @@ def main() -> None:
             chosen = (binfo, cands[0])
             break
         if chosen is None:
-            raise RuntimeError("Не найден кандидат для HN_scree")
+            raise RuntimeError("No candidate found for HN_scree")
         binfo, cand = chosen
         scree_used_blocks.add(binfo["block_id"])
         used_hn_pts.append(cand["pt"])
@@ -750,13 +791,14 @@ def main() -> None:
         pins.append(
             make_pin_record(
                 order_num, tid, "HN_scree", 0, "scree", binfo, cand,
-                f"{tid} scree {cand['elev_m']}м",
-                f"Осыпи / камни (0, {cand['elev_m']} м, уклон {cand['slope_deg']:.0f}°); обведи чистый камень без травы и жерепа",
+                f"{tid} scree {cand['elev_m']}m",
+                f"Scree / talus (0, {cand['elev_m']} m, slope {cand['slope_deg']:.0f}°); outline pure rock without grass or zherep",
             )
         )
         order_num += 1
 
-    # --- 2D. ZH-01..40: Целевые зоны поиска жерепа в 24 приоритетных блоках ---
+    # --- 2D. ZH-01..40: Target dwarf pine (zherep) search zones in 24 priority blocks ---
+    # [RU] --- 2D. ZH-01..40: Целевые зоны поиска жерепа в 24 приоритетных блоках ---
     cond_zh = (dem >= 1540.0) & (dem <= 1760.0) & (slope >= 6.0) & (slope <= 30.0) & (zh_win_frac >= 0.99)
     zh_pts: list[Point] = []
     zh_idx = 1
@@ -777,14 +819,16 @@ def main() -> None:
                 )
                 if not cands:
                     continue
-                # Если в блоке уже есть пин — поощряем противоположную экспозицию
+                # If the block already has a pin, favor the opposite aspect.
+                # [RU] Если в блоке уже есть пин — поощряем противоположную экспозицию
                 want_opp = None
                 if local_aspects:
                     want_opp = "S" if local_aspects[-1] == "N" else "N"
 
                 def score_zh(c: dict) -> float:
                     opp_bonus = 0.0 if (want_opp is None or c["aspect_ns"] == want_opp) else 350.0
-                    # Лёгкое предпочтение средних высот ~1645 м и уклона ~17°
+                    # Slight preference for mid elevations (~1645 m) and slope (~17°).
+                    # [RU] Лёгкое предпочтение средних высот ~1645 м и уклона ~17°
                     return c["gpx_pen"] + opp_bonus + abs(c["elev_m"] - 1645.0) * 1.2 + abs(c["slope_deg"] - 17.0) * 10.0
 
                 cands.sort(key=score_zh)
@@ -792,7 +836,8 @@ def main() -> None:
                 break
 
             if chosen_cand is None:
-                # Аварийный мягкий fallback по высоте (на случай узких блоков вроде #43)
+                # Soft elevation fallback for narrow blocks such as #43.
+                # [RU] Аварийный мягкий fallback по высоте (на случай узких блоков вроде #43)
                 cond_zh_soft = (dem >= 1500.0) & (dem <= 1800.0) & (slope >= 4.0) & (slope <= 34.0)
                 cands = collect_block_candidates(
                     binfo, dem, slope, asp_cos, cond_zh_soft, gt, test_union_buf90, existing_union, pers_union, osm_union,
@@ -800,7 +845,7 @@ def main() -> None:
                     same_group_pts=zh_pts, min_dist_same=200.0,
                 )
                 if not cands:
-                    raise RuntimeError(f"Не найден кандидат для ZH в блоке {bid} (slot {slot+1}/{quota})")
+                    raise RuntimeError(f"No candidate found for ZH in block {bid} (slot {slot+1}/{quota})")
                 cands.sort(key=lambda c: c["gpx_pen"] + abs(c["elev_m"] - 1645.0) * 1.5)
                 chosen_cand = cands[0]
 
@@ -810,39 +855,41 @@ def main() -> None:
             pins.append(
                 make_pin_record(
                     order_num, tid, "ZHEREP", 1, "pinus_mugo", binfo, chosen_cand,
-                    f"{tid} жереп {chosen_cand['elev_m']}м",
-                    f"Найди плотный ковёр жерепа (1, блок #{bid} {binfo['near_peak']}, {chosen_cand['aspect_ns']}-склон); если рядом пусто — сдвинься в пределах блока",
+                    f"{tid} zherep {chosen_cand['elev_m']}m",
+                    f"Find dense zherep mat (1, block #{bid} {binfo['near_peak']}, {chosen_cand['aspect_ns']}-facing); if empty nearby, shift within block",
                 )
             )
             order_num += 1
             zh_idx += 1
 
-    # 3. Жёсткие assert-проверки безопасности и нулевой утечки
-    assert len(pins) == 55, f"Ожидалось 55 пинов, получено {len(pins)}"
+    # 3. Strict safety and zero-leakage assertions.
+    # [RU] 3. Жёсткие assert-проверки безопасности и нулевой утечки
+    assert len(pins) == 55, f"Expected 55 pins, got {len(pins)}"
     hn_pins = [p for p in pins if p["target_group"].startswith("HN")]
     zh_only = [p for p in pins if p["target_group"] == "ZHEREP"]
     assert len(hn_pins) == 15 and len(zh_only) == 40
 
     for pr in priority_rows:
-        assert pr["geom"].centroid.within(train_union), f"Приоритетный блок {pr['block_id']} вне train!"
-        assert not pr["geom"].buffer(-1.0).intersects(test_union), f"Приоритетный блок {pr['block_id']} пересекает test!"
+        assert pr["geom"].centroid.within(train_union), f"Priority block {pr['block_id']} outside train!"
+        assert not pr["geom"].buffer(-1.0).intersects(test_union), f"Priority block {pr['block_id']} intersects test!"
 
     min_d_test = float("inf")
     min_d_exist = float("inf")
     min_d_pair = float("inf")
     for i, pin in enumerate(pins):
         pt = pin["geom"]
-        assert train_union.contains(pt), f"{pin['todo_id']} вне train!"
+        assert train_union.contains(pt), f"{pin['todo_id']} outside train!"
         dt = float(pt.distance(test_union))
-        assert dt >= 90.0, f"{pin['todo_id']} слишком близко к test: {dt:.1f} м"
+        assert dt >= 90.0, f"{pin['todo_id']} too close to test: {dt:.1f} m"
         min_d_test = min(min_d_test, dt)
         if existing_union is not None:
-            assert not existing_union.contains(pt), f"{pin['todo_id']} внутри существующего полигона!"
+            assert not existing_union.contains(pt), f"{pin['todo_id']} inside an existing polygon!"
             min_d_exist = min(min_d_exist, float(pt.distance(existing_union)))
         for j in range(i + 1, len(pins)):
             min_d_pair = min(min_d_pair, float(pt.distance(pins[j]["geom"])))
 
-    # 4. Запись GeoPackage
+    # 4. Write GeoPackage outputs.
+    # [RU] 4. Запись GeoPackage
     block_fields = [
         ("block_id", ogr.OFTInteger, None),
         ("priority", ogr.OFTString, 24),
@@ -877,29 +924,31 @@ def main() -> None:
         ("hint", ogr.OFTString, 200),
     ]
     write_gpkg(OUT_PINS_GPKG, "todo_labeling_pins", ogr.wkbPoint, pin_fields, pins)
-    print(f"[OK] Записан слой блоков: {OUT_BLOCKS_GPKG} ({len(priority_rows)} блоков)")
-    print(f"[OK] Записан слой точек:  {OUT_PINS_GPKG} ({len(pins)} точек)")
+    print(f"[OK] Wrote blocks layer: {OUT_BLOCKS_GPKG} ({len(priority_rows)} blocks)")
+    print(f"[OK] Wrote pins layer:   {OUT_PINS_GPKG} ({len(pins)} pins)")
 
-    # 5. Статическая обзорная карта
+    # 5. Static overview map.
+    # [RU] 5. Статическая обзорная карта
     render_overview_png(dem, gt, all_blocks, priority_rows, polys, peaks, pers_tracks, pins)
 
-    # 6. Сводка проверок и распределений
-    print("\n=== ПРОВЕРКА БЕЗОПАСНОСТИ (0 УТЕЧЕК) ===")
-    print(f"  Всего приоритетных блоков: {len(priority_rows)} (0 вне train, 0 пересечений с test)")
-    print(f"  Всего пинов:               {len(pins)} (15 HN + 40 ZH)")
-    print(f"  Мин. дистанция до TEST:    {min_d_test:.1f} м (порог >= 90 м)")
-    print(f"  Мин. дистанция до полиг.:  {min_d_exist:.1f} м (порог >= 150 м)")
-    print(f"  Мин. дистанция пин–пин:    {min_d_pair:.1f} м")
+    # 6. Summary of safety checks and distributions.
+    # [RU] 6. Сводка проверок и распределений
+    print("\n=== SAFETY CHECK (0 LEAKAGE) ===")
+    print(f"  Total priority blocks:     {len(priority_rows)} (0 outside train, 0 test intersections)")
+    print(f"  Total pins:                {len(pins)} (15 HN + 40 ZH)")
+    print(f"  Min distance to TEST:      {min_d_test:.1f} m (threshold >= 90 m)")
+    print(f"  Min distance to polygons:  {min_d_exist:.1f} m (threshold >= 150 m)")
+    print(f"  Min pin-to-pin distance:   {min_d_pair:.1f} m")
 
-    print("\n=== РАСПРЕДЕЛЕНИЕ ПО ПРИОРИТЕТАМ БЛОКОВ ===")
+    print("\n=== PRIORITY BLOCK DISTRIBUTION ===")
     for prio in ("P1_personal_gpx", "P2_osm_gpx", "P3_empty_subalpine", "P4_low_count"):
         sub = [r for r in priority_rows if r["priority"] == prio]
         bids = [r["block_id"] for r in sub]
         goal = sum(r["add_pm_goal"] for r in sub)
         ms = Counter(r["macroslope"] for r in sub)
-        print(f"  {prio:<20s}: {len(sub):2d} блоков | +{goal:2d} ZH | N/S={ms['north']}/{ms['south']} | ids={bids}")
+        print(f"  {prio:<20s}: {len(sub):2d} blocks | +{goal:2d} ZH | N/S={ms['north']}/{ms['south']} | ids={bids}")
 
-    print("\n=== РАСПРЕДЕЛЕНИЕ 55 ТОЧЕК ===")
+    print("\n=== DISTRIBUTION OF 55 PINS ===")
     for grp in ("HN_meadow", "HN_spruce", "HN_scree", "ZHEREP"):
         sub = [p for p in pins if p["target_group"] == grp]
         elevs = [p["elev_m"] for p in sub]
@@ -907,16 +956,16 @@ def main() -> None:
         asp = Counter(p["aspect_ns"] for p in sub)
         gpxc = Counter(p["gpx_near"] for p in sub)
         print(
-            f"  {grp:<12s}: n={len(sub):2d} | блоками={len(set(p['block_id'] for p in sub)):2d} | "
-            f"h={min(elevs)}..{max(elevs)} м | macro N/S={ms['north']}/{ms['south']} | "
+            f"  {grp:<12s}: n={len(sub):2d} | blocks={len(set(p['block_id'] for p in sub)):2d} | "
+            f"h={min(elevs)}..{max(elevs)} m | macro N/S={ms['north']}/{ms['south']} | "
             f"asp N/S={asp['N']}/{asp['S']} | gpx={dict(gpxc)}"
         )
 
-    print("\n=== ПЕРВЫЕ 15 ТОЧЕК (HARD NEGATIVES) ===")
+    print("\n=== FIRST 15 PINS (HARD NEGATIVES) ===")
     for p in hn_pins:
         print(
-            f"  {p['todo_id']} | {p['target_group']:<10s} | блок #{p['block_id']:3d} ({p['macroslope']:5s}) | "
-            f"{p['elev_m']} м | укл={p['slope_deg']:4.1f}° | {p['aspect_ns']} | gpx={p['gpx_near']:8s} | {p['near_peak']}"
+            f"  {p['todo_id']} | {p['target_group']:<10s} | block #{p['block_id']:3d} ({p['macroslope']:5s}) | "
+            f"{p['elev_m']} m | slope={p['slope_deg']:4.1f}° | {p['aspect_ns']} | gpx={p['gpx_near']:8s} | {p['near_peak']}"
         )
 
 

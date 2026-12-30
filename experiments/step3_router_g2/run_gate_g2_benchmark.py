@@ -1,4 +1,11 @@
-"""Верификация Gate G2 (Шаг 3): 1000 пар A* vs SciPy Dijkstra, все режимы, supercover и бенчмарк p50/p95/p99.
+"""Gate G2 verification (Step 3): 1,000 A* vs. SciPy Dijkstra pairs, all modes, supercover, and latency.
+
+Evaluates p50/p95/p99 latency on `data/artifacts/layers_v0_6_s2only.npz` (NEVER reads the sealed blind
+test set). Saves the report to `experiments/step3_router_g2/gate_g2_report.json`.
+
+[RU]
+Верификация Gate G2 (Шаг 3): 1000 пар A* vs SciPy Dijkstra, все режимы, supercover
+и бенчмарк p50/p95/p99.
 
 Работает на data/artifacts/layers_v0_6_s2only.npz (НЕ читает закрытый слепой тест!).
 Отчёт сохраняется в experiments/step3_router_g2/gate_g2_report.json.
@@ -43,11 +50,11 @@ OUT_DIR = PROJECT_ROOT / "experiments" / "step3_router_g2"
 OUT_JSON = OUT_DIR / "gate_g2_report.json"
 
 SIGNATURE_ROUTES = [
-    {"id": "hoverla_petros", "label": "Говерла → Петрос", "start": (295, 469), "goal": (245, 276)},
-    {"id": "hoverla_shpytsi", "label": "Говерла → Шпиці", "start": (295, 469), "goal": (429, 632)},
-    {"id": "hoverla_pip_ivan", "label": "Говерла → Піп Іван", "start": (295, 469), "goal": (725, 772)},
-    {"id": "breskul_turkul", "label": "Брескул → Туркул", "start": (337, 487), "goal": (434, 541)},
-    {"id": "shpytsi_hutyn", "label": "Шпиці → Гутин Томнатик", "start": (429, 632), "goal": (523, 560)},
+    {"id": "hoverla_petros", "label": "Hoverla → Petros", "start": (295, 469), "goal": (245, 276)},
+    {"id": "hoverla_shpytsi", "label": "Hoverla → Shpytsi", "start": (295, 469), "goal": (429, 632)},
+    {"id": "hoverla_pip_ivan", "label": "Hoverla → Pip Ivan", "start": (295, 469), "goal": (725, 772)},
+    {"id": "breskul_turkul", "label": "Breskul → Turkul", "start": (337, 487), "goal": (434, 541)},
+    {"id": "shpytsi_hutyn", "label": "Shpytsi → Hutyn Tomnatyk", "start": (429, 632), "goal": (523, 560)},
 ]
 
 
@@ -127,18 +134,21 @@ def main() -> None:
     eta_min = float(g_ml["eta_min"])
     max_speed_ms = float(g_ml["max_speed_ms"])
 
-    print(f"Граф ML (8x{h}x{w}) собран за {g_ml_ms:.1f} мс | осн. компонента #{main_comp}: {len(main_cells):,} узлов")
+    print(f"ML graph (8x{h}x{w}) built in {g_ml_ms:.1f} ms | main component #{main_comp}: {len(main_cells):,} nodes")
 
-    # Прогрев Numba JIT
+    # Warm up Numba JIT
+    # [RU] Прогрев Numba JIT
     warm = astar_search(e_ml, 295, 469, 298, 472, cell_size_m, eta_min, max_speed_ms)
     assert np.isfinite(warm[0])
 
-    # 1. Верификация 1000 пар (40 стартов x 25 финишей)
-    print("\n=== 1. ВЕРИФИКАЦИЯ 1000 СЛУЧАЙНЫХ ПАР (A* vs SciPy Dijkstra, mode=ml) ===")
+    # 1. Verify 1,000 random pairs (40 starts x 25 goals)
+    # [RU] 1. Верификация 1000 пар (40 стартов x 25 финишей)
+    print("\n=== 1. VERIFICATION OF 1,000 RANDOM PAIRS (A* vs SciPy Dijkstra, mode=ml) ===")
     rng = np.random.default_rng(42)
     pick_s = rng.choice(len(main_cells), size=40, replace=False)
     pick_g = rng.choice(len(main_cells), size=25, replace=False)
-    # Гарантируем 0 совпадений старт == финиш
+    # Ensure zero start == goal overlaps
+    # [RU] Гарантируем 0 совпадений старт == финиш
     overlap = set(pick_s.tolist()).intersection(set(pick_g.tolist()))
     while overlap:
         pick_g = rng.choice(len(main_cells), size=25, replace=False)
@@ -174,13 +184,14 @@ def main() -> None:
 
     t_v_s = time.perf_counter() - t_v0
     print(
-        f"[OK] 1000/1000 пар совпали с Дейкстрой! max_rel_err={max_rel_err_1000:.2e} (порог <= 1e-6) | "
-        f"supercover проверено: {supercover_checked}/100 (0 нарушений) | "
-        f"median A*={np.median(times_1000):.1f} мс | общее время: {t_v_s:.1f} с"
+        f"[OK] 1000/1000 pairs matched Dijkstra! max_rel_err={max_rel_err_1000:.2e} (threshold <= 1e-6) | "
+        f"supercover checked: {supercover_checked}/100 (0 violations) | "
+        f"median A*={np.median(times_1000):.1f} ms | total time: {t_v_s:.1f} s"
     )
 
-    # 2. Все 4 режима + энтропийный риск + компонента связности
-    print("\n=== 2. ПРОВЕРКА ВСЕХ РЕЖИМОВ (tobler, esa, ml, ml+theta=2.0) НА 20 ПАРАХ ===")
+    # 2. All 4 routing modes + entropic risk measure + connected-component check
+    # [RU] 2. Все 4 режима + энтропийный риск + компонента связности
+    print("\n=== 2. VERIFICATION OF ALL MODES (tobler, esa, ml, ml+theta=2.0) ON 20 PAIRS ===")
     mode_specs = [
         ("tobler", "tobler", 0.0),
         ("esa", "esa", 0.0),
@@ -208,15 +219,17 @@ def main() -> None:
             c_list.append(float(cost_a))
         costs_by_mode[label] = c_list
         mode_reports[label] = {"pairs": 20, "max_rel_err": float(f"{max_err:.2e}"), "mean_cost_s": round(float(np.mean(c_list)), 1)}
-        print(f"  {label:<12s}: max_rel_err={max_err:.2e} | mean_cost={np.mean(c_list):.1f} с")
+        print(f"  {label:<12s}: max_rel_err={max_err:.2e} | mean_cost={np.mean(c_list):.1f} s")
 
-    # Проверка монотонности: cost(ml, theta=2) >= cost(ml, theta=0) >= cost(tobler)
+    # Monotonicity check: cost(ml, theta=2) >= cost(ml, theta=0) >= cost(tobler)
+    # [RU] Проверка монотонности: cost(ml, theta=2) >= cost(ml, theta=0) >= cost(tobler)
     for i in range(20):
         assert costs_by_mode["ml_theta2"][i] >= costs_by_mode["ml_theta0"][i] - 1e-3, f"Entropic monotonicity fail #{i}"
         assert costs_by_mode["ml_theta0"][i] >= costs_by_mode["tobler"][i] - 1e-3, f"ML>=Tobler fail #{i}"
-    print("  [OK] Монотонность подтверждена: cost(ml, theta=2) >= cost(ml, theta=0) >= cost(tobler) на 20/20 парах")
+    print("  [OK] Monotonicity verified: cost(ml, theta=2) >= cost(ml, theta=0) >= cost(tobler) on 20/20 pairs")
 
-    # Проверка snap_to_passable и O(1)-отказа между компонентами
+    # Verify snapping to the nearest passable cell and O(1) cross-component rejection
+    # [RU] Проверка snap_to_passable и O(1)-отказа между компонентами
     snap_ok = snap_to_passable(295, 469, comp_id, main_comp)
     assert snap_ok is not None and comp_id[snap_ok[0], snap_ok[1]] == main_comp
     comp_disjoint_ok = False
@@ -225,13 +238,15 @@ def main() -> None:
         o_cell = np.argwhere(comp_id == oc)[0]
         assert int(comp_id[snap_ok[0], snap_ok[1]]) != int(comp_id[o_cell[0], o_cell[1]])
         comp_disjoint_ok = True
-        print(f"  [OK] O(1) проверка несвязных компонент: осн. #{main_comp} vs изол. #{oc} (всего комп.={len(counts) - 1})")
+        print(f"  [OK] O(1) disjoint component check: main #{main_comp} vs isolated #{oc} (total comps={len(counts) - 1})")
 
-    # 3. Бенчмарк латентности p50 / p95 / p99 по дистанциям 1..35 км (mode=ml)
-    print("\n=== 3. БЕНЧМАРК ЛАТЕНТНОСТИ A* (mode=ml, прогретый JIT, 25 пар/диапазон) ===")
+    # 3. Latency benchmark p50 / p95 / p99 across 1..35 km distance buckets (mode=ml)
+    # [RU] 3. Бенчмарк латентности p50 / p95 / p99 по дистанциям 1..35 км (mode=ml)
+    print("\n=== 3. A* LATENCY BENCHMARK (mode=ml, warm JIT, 25 pairs/bucket) ===")
     buckets = [(1.0, 3.0), (3.0, 7.0), (7.0, 15.0), (15.0, 25.0), (25.0, 35.0)]
     bench_rows = []
-    # Быстрый пул случайных точек
+    # Fast pool of randomly sampled points
+    # [RU] Быстрый пул случайных точек
     pool_idx = rng.choice(len(main_cells), size=8000, replace=False)
     pool_rc = main_cells[pool_idx]
     for lo, hi in buckets:
@@ -255,7 +270,7 @@ def main() -> None:
             exp_list.append(exp_n)
             assert np.isfinite(cost_a)
         row = {
-            "range_km": f"{lo:.0f}–{hi:.0f} км",
+            "range_km": f"{lo:.0f}–{hi:.0f} km",
             "n_pairs": len(ms_list),
             "p50_ms": round(float(np.percentile(ms_list, 50)), 1),
             "p95_ms": round(float(np.percentile(ms_list, 95)), 1),
@@ -264,12 +279,13 @@ def main() -> None:
         }
         bench_rows.append(row)
         print(
-            f"  {row['range_km']:<10s} | n={row['n_pairs']:2d} | p50={row['p50_ms']:6.1f} мс | "
-            f"p95={row['p95_ms']:6.1f} мс | p99={row['p99_ms']:6.1f} мс | med_nodes={row['med_nodes']:,}"
+            f"  {row['range_km']:<10s} | n={row['n_pairs']:2d} | p50={row['p50_ms']:6.1f} ms | "
+            f"p95={row['p95_ms']:6.1f} ms | p99={row['p99_ms']:6.1f} ms | med_nodes={row['med_nodes']:,}"
         )
 
-    # 4. Сравнение ESA vs ML (v0.6 s2only) на 5 знаковых маршрутах Черногоры
-    print("\n=== 4. СРАВНЕНИЕ МАРШРУТОВ ESA vs ML (v0.6 s2only) ===")
+    # 4. Compare ESA vs. ML (v0.6 s2only) on 5 signature Chornohora routes
+    # [RU] 4. Сравнение ESA vs ML (v0.6 s2only) на 5 знаковых маршрутах Черногоры
+    print("\n=== 4. ROUTE COMPARISON: ESA vs ML (v0.6 s2only) ===")
     g_esa = build_graph(layers, cfg, mode="esa")
     e_esa = g_esa["edge_cost"]
     sig_rows = []
@@ -302,8 +318,8 @@ def main() -> None:
         sig_rows.append(entry)
         e_r, m_r = entry["esa"], entry["ml"]
         print(
-            f"  {spec['label']:<24s} | ESA: {e_r['dist_km']:.2f} км, {e_r['time_str']}, тропа={e_r['trail_pct']:.0f}%, p>=0.5: {e_r['zherep_p50_m']:.0f} м "
-            f"| ML: {m_r['dist_km']:.2f} км, {m_r['time_str']}, тропа={m_r['trail_pct']:.0f}%, p>=0.5: {m_r['zherep_p50_m']:.0f} м, {m_r['astar_ms']:.1f} мс"
+            f"  {spec['label']:<24s} | ESA: {e_r['dist_km']:.2f} km, {e_r['time_str']}, trail={e_r['trail_pct']:.0f}%, p>=0.5: {e_r['zherep_p50_m']:.0f} m "
+            f"| ML: {m_r['dist_km']:.2f} km, {m_r['time_str']}, trail={m_r['trail_pct']:.0f}%, p>=0.5: {m_r['zherep_p50_m']:.0f} m, {m_r['astar_ms']:.1f} ms"
         )
 
     report = {
@@ -326,7 +342,7 @@ def main() -> None:
         "total_elapsed_sec": round(time.perf_counter() - t_all, 1),
     }
     OUT_JSON.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"\n[OK] Gate G2 полностью пройден! Отчёт: {OUT_JSON} (общее время: {report['total_elapsed_sec']} с)")
+    print(f"\n[OK] Gate G2 passed! Report: {OUT_JSON} (total time: {report['total_elapsed_sec']} s)")
 
 
 if __name__ == "__main__":

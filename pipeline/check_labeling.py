@@ -1,4 +1,8 @@
-"""Диагностика и валидация ручной разметки QGIS (train_polygons_pilot.gpkg и test_cells_blind_150.gpkg)."""
+"""Diagnostics and validation for manual QGIS labeling (train_polygons_pilot & test_cells_blind_150).
+
+[RU] Диагностика и валидация ручной разметки QGIS
+(train_polygons_pilot.gpkg и test_cells_blind_150.gpkg).
+"""
 
 from pathlib import Path
 import sqlite3
@@ -76,28 +80,30 @@ def main() -> None:
     slope_deg = derivs["slope_deg"]
     aspect_cos = derivs["aspect_cos"]
 
-    print("=== 1. ОБЩАЯ ПРОВЕРКА train_polygons_pilot.gpkg ===")
-    print(f"Всего полигонов: {len(polys)} | CRS: {polys.crs} (ожидается {dem_crs})")
+    print("=== 1. GENERAL CHECK OF train_polygons_pilot.gpkg ===")
+    print(f"Total polygons: {len(polys)} | CRS: {polys.crs} (expected {dem_crs})")
     invalid_fids = polys.loc[~polys.geometry.is_valid, "fid"].tolist()
     empty_fids = polys.loc[polys.geometry.is_empty | polys.geometry.isna(), "fid"].tolist()
-    print(f"Невалидные геометрии: {len(invalid_fids)} {invalid_fids if invalid_fids else ''}")
-    print(f"Пустые геометрии:     {len(empty_fids)} {empty_fids if empty_fids else ''}")
+    print(f"Invalid geometries: {len(invalid_fids)} {invalid_fids if invalid_fids else ''}")
+    print(f"Empty geometries:   {len(empty_fids)} {empty_fids if empty_fids else ''}")
 
     for col in ("class_id", "subtype", "imagery_source"):
         if col in polys.columns:
             bad = polys[polys[col].isna() | (polys[col].astype(str).str.strip() == "")]
-            print(f"Пустые {col:<14s}: {len(bad)}" + (f" -> fids={bad['fid'].tolist()}" if len(bad) else ""))
+            print(f"Empty {col:<14s}: {len(bad)}" + (f" -> fids={bad['fid'].tolist()}" if len(bad) else ""))
 
-    # Проверка согласованности class_id и subtype
+    # Check consistency between class_id and subtype
+    # [RU] Проверка согласованности class_id и subtype
     mismatches = []
     for _, r in polys.iterrows():
         st = str(r.get("subtype", "") or "").strip()
         cid = r.get("class_id")
         if st in EXPECTED_CLASS_FOR_SUBTYPE and pd.notna(cid) and int(cid) != EXPECTED_CLASS_FOR_SUBTYPE[st]:
             mismatches.append((int(r["fid"]), int(cid), st, EXPECTED_CLASS_FOR_SUBTYPE[st]))
-    print(f"Несогласованность class_id/subtype: {len(mismatches)}" + (f" -> {mismatches}" if mismatches else ""))
+    print(f"class_id/subtype mismatches: {len(mismatches)}" + (f" -> {mismatches}" if mismatches else ""))
 
-    # Проверка пересечений между полигонами
+    # Check geometric overlaps between polygons
+    # [RU] Проверка пересечений между полигонами
     overlaps = []
     for i in range(len(polys)):
         for j in range(i + 1, len(polys)):
@@ -115,11 +121,12 @@ def main() -> None:
                         round(float(inter.area), 1),
                     )
                 )
-    print(f"Пересечения полигонов (> 1 м²): {len(overlaps)}")
+    print(f"Polygon overlaps (> 1 m²): {len(overlaps)}")
     for o in overlaps:
-        print(f"  fid={o[0]} ({o[1]}) <-> fid={o[2]} ({o[3]}): {o[4]} м²")
+        print(f"  fid={o[0]} ({o[1]}) <-> fid={o[2]} ({o[3]}): {o[4]} m²")
 
-    # Маски train/test блоков и субальпики
+    # Masks for train/test spatial blocks and the subalpine belt
+    # [RU] Маски train/test блоков и субальпики
     train_blocks = blocks[blocks["split"] == "train"].copy()
     test_blocks = blocks[blocks["split"] == "test"].copy()
     train_union = unary_union(train_blocks.geometry)
@@ -213,32 +220,32 @@ def main() -> None:
     pd.set_option("display.max_columns", 30)
     pd.set_option("display.width", 240)
 
-    print("\n=== 2. ТАБЛИЦА ВСЕХ ПОЛИГОНОВ ===")
+    print("\n=== 2. ALL POLYGONS TABLE ===")
     print(df.to_string(index=False))
 
-    print("\n=== 3. ПРОВЕРКА УТЕЧЕК И КРАЕВЫХ ПРОБЛЕМ ===")
+    print("\n=== 3. LEAKAGE AND BOUNDARY CHECKS ===")
     tst_hits = df[df["tst_m2"] > 0]
-    print(f"Пересечения с красными TEST-блоками: {len(tst_hits)}")
+    print(f"Intersections with red TEST blocks: {len(tst_hits)}")
     if len(tst_hits):
         print(tst_hits[["fid", "cls", "subtype", "tst_m2", "blk", "peak"]].to_string(index=False))
 
     out_train = df[df["tr%"] < 100.0]
-    print(f"Не на 100% внутри зелёных TRAIN-блоков: {len(out_train)}")
+    print(f"Not 100% inside green TRAIN blocks: {len(out_train)}")
     if len(out_train):
         print(out_train[["fid", "cls", "subtype", "ha", "h_med", "tr%", "px15", "blk", "peak"]].to_string(index=False))
 
     below_sub = df[df["h_min"] < 1200]
-    print(f"Пиксели ниже субальпики (h_min < 1200 м): {len(below_sub)}")
+    print(f"Pixels below subalpine belt (h_min < 1200 m): {len(below_sub)}")
     if len(below_sub):
         print(below_sub[["fid", "cls", "subtype", "h_min", "h_med", "px0", "px15", "blk"]].to_string(index=False))
 
     tr_df = df[df["blk"] != -1].copy()
     z15 = tr_df[tr_df["px15"] == 0]
     z30 = tr_df[tr_df["px30"] == 0]
-    print(f"Внутри train имеют 0 пикс. при -15 м: {len(z15)} -> fids={z15['fid'].tolist()} ({z15['subtype'].tolist()})")
-    print(f"Внутри train имеют 0 пикс. при -30 м: {len(z30)} -> fids={z30['fid'].tolist()} ({z30['subtype'].tolist()})")
+    print(f"Inside train with 0 px at -15 m: {len(z15)} -> fids={z15['fid'].tolist()} ({z15['subtype'].tolist()})")
+    print(f"Inside train with 0 px at -30 m: {len(z30)} -> fids={z30['fid'].tolist()} ({z30['subtype'].tolist()})")
 
-    print("\n=== 4. СВОДКА ПО (class_id, subtype) ВНУТРИ TRAIN-БЛОКОВ ===")
+    print("\n=== 4. SUMMARY BY (class_id, subtype) INSIDE TRAIN BLOCKS ===")
     tr_df["px15_cap30"] = tr_df["px15"].clip(upper=30)
     tr_df["px30_cap30"] = tr_df["px30"].clip(upper=30)
     grp = (
@@ -263,7 +270,7 @@ def main() -> None:
     )
     print(grp.to_string(index=False))
 
-    print("\n=== 5. СВОДКА ПО class_id ВНУТРИ TRAIN-БЛОКОВ ===")
+    print("\n=== 5. SUMMARY BY class_id INSIDE TRAIN BLOCKS ===")
     grp_c = (
         tr_df.groupby("cls", dropna=False)
         .agg(
@@ -283,25 +290,25 @@ def main() -> None:
         .reset_index()
     )
     print(grp_c.to_string(index=False))
-    print(f"Уникальных train-блоков с разметкой: {tr_df['blk'].nunique()} из {len(train_blocks)}")
+    print(f"Unique labeled train blocks: {tr_df['blk'].nunique()} of {len(train_blocks)}")
 
-    print("\n=== 6. ВЫСОТНОЕ РАСПРЕДЕЛЕНИЕ ПО ПОДТИПАМ (h_med, внутри train) ===")
+    print("\n=== 6. ELEVATION DISTRIBUTION BY SUBTYPE (h_med, inside train) ===")
     bins = [0, 1200, 1400, 1500, 1600, 1700, 1800, 2200]
     labels = ["<1200", "1200-1400", "1400-1500", "1500-1600", "1600-1700", "1700-1800", ">=1800"]
     tr_df["h_bin"] = pd.cut(tr_df["h_med"], bins=bins, labels=labels, right=False)
     print(pd.crosstab(tr_df["subtype"], tr_df["h_bin"]))
 
-    print("\n=== 7. ПРОГРЕСС test_cells_blind_150.gpkg (БЕЗ ЧТЕНИЯ КЛЮЧА СТРАТ) ===")
+    print("\n=== 7. PROGRESS OF test_cells_blind_150.gpkg (WITHOUT READING STRATA KEY) ===")
     filled = test_cells[test_cells["zherep_hits_0_to_9"] >= 0]
-    print(f"Заполнено ячеек: {len(filled)} / {len(test_cells)}")
+    print(f"Labeled cells: {len(filled)} / {len(test_cells)}")
     if len(filled):
         pos = (filled["zherep_hits_0_to_9"] >= 5).sum()
         neg = (filled["zherep_hits_0_to_9"] < 5).sum()
         mixed = ((filled["zherep_hits_0_to_9"] >= 1) & (filled["zherep_hits_0_to_9"] <= 8)).sum()
-        print(f"  >=5/9 (pos): {pos} | <5/9 (neg): {neg} | смешанные (1..8): {mixed}")
+        print(f"  >=5/9 (pos): {pos} | <5/9 (neg): {neg} | mixed (1..8): {mixed}")
         miss_st = (filled["subtype_note"].isna() | (filled["subtype_note"].astype(str).str.strip() == "")).sum()
         miss_img = (filled["imagery_source"].isna() | (filled["imagery_source"].astype(str).str.strip() == "")).sum()
-        print(f"  Без subtype_note: {miss_st} | без imagery_source: {miss_img}")
+        print(f"  Missing subtype_note: {miss_st} | missing imagery_source: {miss_img}")
 
 
 if __name__ == "__main__":

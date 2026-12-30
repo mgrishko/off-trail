@@ -1,230 +1,232 @@
-# База знаний проекта v3 (Single Source of Truth): Off-Trail Routing System (Черногора)
+# Project Knowledge Base v3 (Single Source of Truth): Off-Trail Routing System (Chornohora)
 
-> **Статус документа:** финальная спецификация после технического аудита (CTO), научной экспертизы ML (Professor) и инженерного синтеза (Principal Engineer). Использовать как единый источник истины для разработки и текста диплома.
+**English** | [Русский](SPEC_v3.ru.md)
 
----
-
-## 0. Журнал зафиксированных решений (не пересматривать в новых чатах)
-
-Чтобы не тратить время на повторные дискуссии, ниже зафиксированы принятые архитектурные и методические компромиссы:
-
-* **Срок и баланс:** жесткий лимит **12 недель** (1 разработчик); 60% — геоданные, ML и экспериментальная валидация, 40% — движок маршрутизации, API, UI и контейнеризация.
-* **Сезонность сервиса:** строго **летний туристический сезон (летняя межень)**. Осенний композит Sentinel-2 используется **только офлайн как фенологический признак для ML** (отделяет вечнозеленый жереп от листопадных кустарников и травы).
-* **Реки и ручьи:** все реки и ручьи внутри полигона (`waterway=river,stream` + полигоны `natural=water` с `water=river`) **легко проходимы вброд в летнюю межень** с умеренным конечным штрафом (`water_crossing_penalty_s = 60 с`, `esa_weights[80] = 4.0`, `esa_water_impassable = false`), без статуса $\infty$. Мосты и переходы на тропах и подъездных дорогах (`trail`/`road`) перекрывают штраф воды; крупные долинные реки (`major_river`) помечаются флагом предупреждения в UI.
-* **Жесткие барьеры ($\infty$):** обрывы OSM (`natural=cliff`, растеризация `all_touched=True`), стоячие озёра `lake` (`natural=water`, `water != 'river'`) и несглаженный максимальный локальный уклон к 8 соседям `slope_max_deg` $> 35^\circ$ ($|G| > 0.70$) вне размеченных троп и подъездных дорог OSM (`trail`/`road`).
-* **Объем ручной разметки:** сохранен на уровне **60–80 обучающих полигонов + 150 стратифицированных тестовых точек** (ограничение по статистической мощности для сравнения RF и CatBoost принимается осознанно и фиксируется в тексте).
-* **Инфраструктура деплоя:** `Dockerfile` + **`docker-compose.yml`** (запуск одной командой `docker compose up --build`, монтирование `layers_vN.npz` и `cost_config.yaml` через read-only тома).
-* **Исключено из MVP (в раздел «Дальнейшее развитие»):** режим «После дождя», PostGIS, MapLibre GL JS, $\text{HPA}^*$, бинарная энтропия $H(v)$ как научный объект, ECE, AOA/DI с нуля, эвристика Йенсена $h_2(n)$, параметр риска $\kappa$, DTW, MAE по времени на GPX, отдельный эндпоинт `/profile`, слой Hansen GFC, нагрузочные тесты `locust`.
+> **Document status:** Final technical specification following technical audit (CTO), scientific ML review (Professor), and engineering synthesis (Principal Engineer). Use as the Single Source of Truth (SSoT) for implementation and thesis writing.
 
 ---
 
-## 1. Цель, границы и формальные научные гипотезы
+## 0. Frozen Decisions Log (Do Not Reopen in Future Sessions)
 
-* **Цель диплома:** повысить достоверность карты проходимости для расчета пешеходных маршрутов вне троп (off-trail) в субальпийском поясе массива Черногора (Украинские Карпаты) за счет уточнения ESA WorldCover откалиброванной вероятностной моделью плотного стланика по данным Sentinel-2 и FABDEM, с количественной оценкой влияния на маршруты.
-* **Домен применения ML:** модель применяется строго внутри **маски субальпийского пояса** ($h \ge 1200\text{ м}$); вне маски используются базовые доли классов ESA WorldCover.
-* **Целевой класс коррекции:** плотный непроходимый субальпийский стланик/криволесье (основной класс — жереп *Pinus mugo*; зеленая ольха *Alnus alnobetula* фиксируется подметкой, финальное решение о включении в положительный класс или выделении в hard negative принимается по итогам пилота 1-й недели).
-* **Формальные гипотезы (фиксируются до проведения экспериментов; нулевой результат заранее признается допустимым):**
-  * **$H_1$ (качество детекции):** на пространственно независимой тестовой выборке откалиброванный классификатор достигает статистически более высокой полноты по стланику при сопоставимой точности, чем `ESA WorldCover Proxy` и `Rule-based Baseline` ($H_0$: 95% доверительный интервал разности включает $0$).
-  * **$H_2$ (вклад спектров):** спектральные и фенологические признаки Sentinel-2 дают значимый прирост качества сверх одной морфометрии рельефа FABDEM.
-  * **$H_3$ (польза на уровне решений):** маршруты по уточненной ML-карте снижают длину вторжения в эталонные заросли и лучше согласуются с off-trail коридорами, чем базовая модель ESA WorldCover, при контролируемом приросте времени пути.
+To avoid repeating settled discussions, the following architectural and methodological trade-offs are locked in:
+
+* **Timeline & balance:** Hard limit of **12 weeks** (1 developer); 60% geodata, ML, and experimental validation, 40% routing engine, API, UI, and containerization.
+* **Service seasonality:** Strictly the **summer hiking season (summer low-water season)**. The autumn Sentinel-2 composite is used **strictly offline as a phenological ML feature** (separates evergreen dwarf pine from deciduous shrubs and grasses).
+* **Rivers & streams:** All rivers and streams within the study area (`waterway=river,stream` + `natural=water` polygons with `water=river`) are **readily fordable during summer low-water season** with a moderate finite crossing penalty (`water_crossing_penalty_s = 60 s`, `esa_weights[80] = 4.0`, `esa_water_impassable = false`), never $\infty$. Bridges and crossings on trails and access roads (`trail`/`road`) override the water penalty; major valley rivers (`major_river`) are flagged as UI warnings.
+* **Hard barriers ($\infty$):** OSM cliffs (`natural=cliff`, rasterized with `all_touched=True`), standing lakes `lake` (`natural=water`, `water != 'river'`), and unsmoothed maximum local slope to the 8 neighbors `slope_max_deg` $> 35^\circ$ ($|G| > 0.70$) outside marked OSM trails and access roads (`trail`/`road`).
+* **Manual labeling volume:** Fixed at **60–80 training polygons + 150 stratified test cells** (the statistical power limitation for distinguishing RF vs CatBoost is accepted explicitly and documented in the thesis text).
+* **Deployment infrastructure:** `Dockerfile` + **`docker-compose.yml`** (single-command launch via `docker compose up --build`, mounting `layers_vN.npz` and `cost_config.yaml` as read-only volumes).
+* **Excluded from MVP (deferred to Future Work):** "After-rain" mode, PostGIS, MapLibre GL JS, $\text{HPA}^*$, binary entropy $H(v)$ as a scientific quantity, ECE, custom AOA/DI from scratch, Jensen heuristic $h_2(n)$, risk parameter $\kappa$, DTW, GPX duration MAE, standalone `/profile` endpoint, Hansen GFC layer, `locust` load testing.
 
 ---
 
-## 2. Архитектура системы (данные отвязаны от весов)
+## 1. Objective, Scope & Formal Scientific Hypotheses
 
-Веса проходимости **не запекаются** в бинарный артефакт. Офлайн-пайплайн генерирует только примитивы, а поверхность стоимости собирается векторизованно при старте сервиса из YAML-конфига.
+* **Thesis objective:** Improve the reliability of the traversability map for off-trail hiking route calculation in the subalpine belt of the Chornohora massif (Ukrainian Carpathians) by refining ESA WorldCover with a calibrated probabilistic model of dense dwarf pine built from Sentinel-2 and FABDEM data, with quantitative evaluation of route-level impact.
+* **ML application domain:** The model is applied strictly inside the **subalpine belt mask** ($h \ge 1200\text{ m}$); outside the mask, baseline ESA WorldCover class fractions are used.
+* **Target correction class:** Dense impassable subalpine krummholz (primary class: dense dwarf pine *Pinus mugo*, locally *zherep*; green alder *Alnus alnobetula* is sub-tagged, with the final decision to include it in the positive class or isolate it as a hard negative made from the Week 1 pilot).
+* **Formal hypotheses (pre-registered before experiments; a null result is accepted a priori):**
+  * **$H_1$ (detection quality):** On a spatially independent test set, the calibrated classifier achieves statistically higher dwarf-pine recall at comparable precision than `ESA WorldCover Proxy` and `Rule-based Baseline` ($H_0$: the 95% confidence interval of the difference includes $0$).
+  * **$H_2$ (spectral contribution):** Sentinel-2 spectral and phenological features deliver a statistically significant performance gain over FABDEM topographic morphometry alone.
+  * **$H_3$ (decision-level utility):** Routes planned over the ML-refined map reduce intrusion length into reference dwarf-pine thickets and align better with off-trail corridors than baseline ESA WorldCover, at a controlled travel-time overhead.
+
+---
+
+## 2. System Architecture (Data Decoupled from Weights)
+
+Traversal weights are **never baked** into the binary raster artifact. The offline pipeline exports primitives only, and the traversal cost surface is vectorized at service startup from a YAML configuration file.
 
 ```text
 +---------------------------------------------------------------------------------------+
-|                          Офлайн GIS & ML Пайплайн (pipeline/)                         |
+|                         Offline GIS & ML Pipeline (pipeline/)                         |
 |                                                                                       |
-|  [GEE: S2_SR_HARMONIZED Лето + Осень (Cloud Score+, reduceResolution),                |
-|        FABDEM bilinear, доли ESA WorldCover, маска clear_obs]                         |
-|  + [OSM: тропы, реки/ручьи, natural=cliff, границы КБЗ/КНПП] + [Разметка QGIS]        |
+|  [GEE: S2_SR_HARMONIZED Summer + Autumn (Cloud Score+, reduceResolution),             |
+|        FABDEM bilinear, ESA WorldCover fractions, clear_obs mask]                     |
+|  + [OSM: trails, rivers/streams, natural=cliff, CBR/CNNP borders] + [QGIS Labeling]   |
 |                                         |                                             |
 |                                         v                                             |
 |  [ESA-proxy | Rule-based | LogReg | RF | CatBoost + Spatial OOF Platt + Saerens]      |
 |                                         |                                             |
 |                                         v                                             |
-|  layers_vN.npz (примитивы: DEM, slope_max, P_zherep, unc_ens, clear_obs, esa_frac[k], |
+|  layers_vN.npz (primitives: DEM, slope_max, P_zherep, unc_ens, clear_obs, esa_frac[k],|
 |                 masks, component_id, affine/CRS) + manifest.json + PNG (EPSG:3857)    |
 +---------------------------------------------------------+-----------------------------+
                                                           | docker-compose volume (ro)
-                                                          | старт (~10 мс):
-                                                          | cost_config.yaml -> 8-граф
+                                                          | startup (~10 ms):
+                                                          | cost_config.yaml -> 8-graph
                                                           v
 +---------------------------------------------------------------------------------------+
-|               Онлайн-сервис (Docker Compose: 1 процесс FastAPI + Numba)               |
+|                Online Service (Docker Compose: 1 FastAPI Process + Numba)             |
 |                                                                                       |
 |  POST /route --> Numba A* (@njit, nogil=True) --> Douglas-Peucker + Supercover        |
-|                  |_ GeoJSON, профиль высот, время, флаги сегментов, data_version      |
-|  POST /gpx   --> Stateless-экспорт GPX из переданной геометрии                        |
-|  static/     --> SPA на Leaflet (ESA vs ML, P_zherep, unc_ens, профиль, дисклеймер)   |
+|                  |_ GeoJSON, elevation profile, time, segment flags, data_version     |
+|  POST /gpx   --> Stateless GPX export from submitted geometry                         |
+|  static/     --> Leaflet SPA (ESA vs ML, P_zherep, unc_ens, profile, disclaimer)      |
 +---------------------------------------------------------------------------------------+
 ```
 
 ---
 
-## 3. Геоданные, координатная сетка и GEE-пайплайн
+## 3. Geodata, Coordinate Grid & GEE Pipeline
 
-* **Единая координатная сетка:** проекция UTM Zone 35N (`EPSG:32635`), шаг $30 \times 30\text{ м}$, рабочая очищенная сетка в `data/processed/` — **`1133 × 833` ячеек** (`943 789` узлов, `X_MIN = 300000`, `Y_MAX = 5346000`), полученная обрезкой пустой западной полосы зоны UTM 34N (`col < 200` в `pipeline/prepare_step2_qgis.py`) из исходного экспорта GEE $1333 \times 833$ (`X_MIN = 294000`).
-* **Строгое выравнивание в GEE:** экспорт выполняется исключительно через явный `crsTransform` (а не `scale`), с началом сетки, кратным 10-метровой сетке Sentinel-2 (ровно $3 \times 3$ пикселя S2 на одну ячейку $30\text{ м}$). Проверять, что тайлы берутся в зоне UTM 35N.
-* **Рельеф (`FABDEM 30m`):** перепроецируется из нативной сетки `EPSG:4326` ($1''$, $\approx 31 \times 21\text{ м}$ на $48^\circ\text{N}$) в `EPSG:32635` методом `bilinear` (факт интерполяции явно отражается в методике; формулировки про «отсутствие интерполяции» запрещены). Производные слои:
-  * *для ML-классификатора:* высота $h$, **модуль уклона по Хорну ($3\times 3$)** `slope_deg` (знаковый уклон пикселя не определен), экспозиция ($\sin, \cos$ азимута), освещенность склона $\cos(i)$;
-  * *для роутера:* направленный уклон ребра $S_{uv} = \Delta h / \ell_{uv}$ (функция Тоблера) и несглаженный максимальный локальный уклон к 8 соседям `slope_max_deg` (маска опасности).
-* **Спектральные признаки (`COPERNICUS/S2_SR_HARMONIZED` + `Cloud Score+`):** использование гармонизированной коллекции обязательно из-за сдвига $+1000$ в Processing Baseline 04.00; используются 3 летне-осенних сезона (`2024–2026`).
-  * *Летний медианный композит ($\approx \text{01.07–15.09}$):* явная агрегация `reduceResolution(ee.Reducer.mean())` по каналам `B2, B3, B4, B5, B6, B7, B8, B8A, B11, B12` (включая red-edge) и индексам `NDVI = (B8 - B4)/(B8 + B4)`, `NDMI = (B8 - B11)/(B8 + B11)` (дублирующий `NBR` исключен).
-  * *Субпиксельная текстура:* `reduceResolution(ee.Reducer.stdDev())` считается **строго по 10-метровым каналам** (`B2, B3, B4, B8`) и `NDVI` (для 20-метровых `B11`/`B12` и `NDMI` `std` не считается во избежание артефактов фазового сдвига сеток).
-  * *Осенний медианный композит ($\approx \text{20.09–20.10}$, до устойчивого снега):* `NDVI_autumn`, `NDMI_autumn` (`mean`) и фенологические дельты $\Delta\text{NDVI}$, $\Delta\text{NDMI}$.
-  * *Слой качества данных (не признак ML):* число чистых безоблачных наблюдений в летнем композите (`clear_obs`) для маски надежности.
-* **Фоновый земной покров (`ESA WorldCover 10m`):** агрегируется в 30-метровую сетку как **доли классов** `esa_frac[k]` (не мода), чтобы базовая стоимость была гладкой:
+* **Unified coordinate grid:** UTM Zone 35N (`EPSG:32635`), cell size $30 \times 30\text{ m}$; cleaned working grid in `data/processed/` is **`1133 × 833` cells** (`943,789` nodes, `X_MIN = 300000`, `Y_MAX = 5346000`), obtained by cropping the empty western UTM 34N strip (`col < 200` in `pipeline/prepare_step2_qgis.py`) from the raw $1333 \times 833$ GEE export (`X_MIN = 294000`).
+* **Strict GEE alignment:** Export exclusively via explicit `crsTransform` (never `scale`), with grid origin evenly divisible by the 10 m Sentinel-2 grid (exact $3 \times 3$ S2 pixels per $30\text{ m}$ cell). Enforce that tiles originate from UTM Zone 35N.
+* **Topography (`FABDEM 30m`):** Reprojected from its native `EPSG:4326` grid ($1''$, $\approx 31 \times 21\text{ m}$ at $48^\circ\text{N}$) into `EPSG:32635` using `bilinear` resampling (explicitly documented in the methodology; claims of "no interpolation" are forbidden). Derived layers:
+  * *for the ML classifier:* elevation $h$, **Horn ($3\times 3$) slope magnitude** `slope_deg` (signed pixel slope is undefined), aspect ($\sin, \cos$ of azimuth), solar illumination $\cos(i)$;
+  * *for the router:* directed edge slope $S_{uv} = \Delta h / \ell_{uv}$ (Tobler's hiking function) and unsmoothed maximum local slope to the 8 neighbors `slope_max_deg` (hazard barrier mask).
+* **Spectral features (`COPERNICUS/S2_SR_HARMONIZED` + `Cloud Score+`):** Using the harmonized collection is mandatory due to the $+1000$ offset introduced in Processing Baseline 04.00; 3 summer–autumn seasons (`2024–2026`) are composited.
+  * *Summer median composite ($\approx \text{01.07–15.09}$):* explicit `reduceResolution(ee.Reducer.mean())` across `B2, B3, B4, B5, B6, B7, B8, B8A, B11, B12` (including red-edge) plus `NDVI = (B8 - B4)/(B8 + B4)` and `NDMI = (B8 - B11)/(B8 + B11)` (redundant `NBR` is excluded).
+  * *Sub-pixel texture:* `reduceResolution(ee.Reducer.stdDev())` computed **strictly on 10 m bands** (`B2, B3, B4, B8`) and `NDVI` (20 m `B11`/`B12` and `NDMI` `std` are forbidden to avoid grid phase-shift artifacts).
+  * *Autumn median composite ($\approx \text{20.09–20.10}$, prior to persistent snow):* `NDVI_autumn`, `NDMI_autumn` (`mean`), and phenological deltas $\Delta\text{NDVI}$, $\Delta\text{NDMI}$.
+  * *Data quality layer (not an ML feature):* number of cloud-free observations in the summer composite (`clear_obs`) for the reliability mask.
+* **Background land cover (`ESA WorldCover 10m`):** Aggregated onto the 30 m grid strictly as **class fractions** `esa_frac[k]` (not mode) so the baseline cost varies smoothly:
   $$w_{\text{ESA}}(v) = \sum_{k} \text{frac}_k(v) \cdot w_k$$
-* **Векторные слои OSM и юридические ограничения:**
-  * Тропы (`highway=path,track,footway`) и подъездные дороги (`highway=unclassified,service,residential,tertiary`) — 8-связная растеризация (перекрывают ML, штраф воды и уклон $> 35^\circ$ в модели стоимости).
-  * Реки и ручьи (`waterway=river,stream` + полигоны `natural=water` с `water=river`) — маска умеренного водного штрафа (легко проходимы в летнюю межень, без $\infty$).
-  * Стоячие озёра (`natural=water`, `water != 'river'`) $\to \infty$.
-  * Обрывы (`natural=cliff`) — растеризация `rasterio.features.rasterize(..., all_touched=True)` $\to \infty$.
-  * Охраняемые территории (`protected`: границы Карпатского биосферного заповедника и Карпатского НПП), крупные долинные реки (`major_river`) и приграничная зона — маски предупреждений в UI (плюс явный дисклеймер).
+* **OSM vector layers & regulatory boundaries:**
+  * Trails (`highway=path,track,footway`) and access roads (`highway=unclassified,service,residential,tertiary`) — 8-connected rasterization (override ML, water penalty, and `slope_max_deg > 35°` in the cost model).
+  * Rivers and streams (`waterway=river,stream` + `natural=water` polygons with `water=river`) — finite water-crossing penalty mask (readily fordable in summer low-water season, never $\infty$).
+  * Standing lakes (`natural=water`, `water != 'river'`) $\to \infty$.
+  * Cliffs (`natural=cliff`) — rasterized via `rasterio.features.rasterize(..., all_touched=True)` $\to \infty$.
+  * Protected areas (`protected`: Carpathian Biosphere Reserve and Carpathian National Nature Park boundaries), major valley rivers (`major_river`), and border zone — UI warning masks (accompanied by an explicit disclaimer).
 
 ---
 
-## 4. Разметка, ML-модели, калибровка и неопределенность
+## 4. Labeling, ML Models, Calibration & Uncertainty
 
-### 4.1. Разметка и пространственное разбиение
-* **Пространственные блоки:** сетка блоков $\approx 2 \times 2\text{ км}$ внутри субальпийской маски (размер проверяется по радиусу автокорреляции остатков). Стратифицированное деление блоков по макросклону и высоте на `Train` ($\approx 75\%$) и закрытый `Gold Standard Test` ($\approx 25\%$).
-* **Обучающая выборка (`Train`):**
-  * **60–80 ручных полигонов** стланика в QGIS по субметровым снимкам (записывать дату снимка; площадь полигона $\ge 0.5\text{ га}$, минимальная картируемая единица $0.09\text{ га}$, внутренний отрицательный буфер $\ge 1$ ячейки для отсечения смещения геопривязки и краевых пикселей).
-  * Квоты по экспозициям, высотам, макросклонам и размерам куртин; **лимит 25–50 пикселей с одного полигона** (или вес $1/n$) для устранения псевдоповторов.
-  * Негативы: стратифицированный верифицированный фон ESA + обязательные *hard negatives* в субальпике (полонины, черничники, можжевельник, верхняя граница смерекового леса, затененные северные склоны, осыпи, а также ольха — если не объединена с жерепом).
-* **Тестовая выборка (`Gold Standard Test Set`):**
-  * **150 контрольных ячеек ($30\text{ м}$)**, отобранных **стратифицированно-случайно** внутри закрытых тестовых блоков (целевой баланс — $\ge 60\text{--}75$ положительных ячеек) с весами страт для несмещенной оценки точности (Olofsson et al., 2014).
-  * **Слепая разметка** по сетке $3 \times 3$ точки внутри каждой ячейки на снимке высокого разрешения (положительный класс при доле покрытия $\ge 5/9$). Смешанные ячейки из теста **не удаляются**, а выделяются в отдельную страту анализа.
-  * Полная изоляция: тест закрыт от обучения, подбора гиперпараметров, подбора порогов и калибровки; оценка выполняется **один раз** после заморозки модели.
-* **Контроль согласованности разметки (пилот, нед. 1–2):** слепая переразметка 20% ($\approx 30$) контрольных точек через 1–2 недели; целевой порог — каппа Коэна $\kappa \ge 0.7$.
+### 4.1. Labeling & Spatial Partitioning
+* **Spatial blocks:** Grid of $\approx 2 \times 2\text{ km}$ blocks inside the subalpine mask (block size checked against residual spatial autocorrelation range). Stratified block split by macro-aspect and elevation into `Train` ($\approx 75\%$) and sealed `Gold Standard Test` ($\approx 25\%$).
+* **Training set (`Train`):**
+  * **60–80 manual polygons** of dense dwarf pine digitized in QGIS over sub-meter imagery (recording imagery date; polygon area $\ge 0.5\text{ ha}$, minimum mapping unit $0.09\text{ ha}$, internal negative buffer $\ge 1$ cell to eliminate georeferencing shift and edge pixels).
+  * Quotas across aspects, elevations, macro-slopes, and patch sizes; **cap of 25–50 pixels per polygon** (or $1/n$ weighting) to prevent spatial pseudo-replication.
+  * Negatives: stratified verified ESA background plus mandatory subalpine *hard negatives* (subalpine meadows, bilberry heath, juniper, upper spruce treeline, shaded north-facing slopes, scree/talus, and green alder if not merged with dwarf pine).
+* **Test set (`Gold Standard Test Set`):**
+  * **150 control cells ($30\text{ m}$)** drawn via **stratified random sampling** strictly inside sealed test blocks (target balance $\ge 60\text{--}75$ positive cells) with stratum weights preserved for unbiased accuracy estimation (Olofsson et al., 2014).
+  * **Blind labeling** on a $3 \times 3$ dot grid inside each cell over high-resolution imagery (positive class at cover fraction $\ge 5/9$). Mixed cells are **never discarded**, but tracked in a separate analysis stratum.
+  * Strict isolation: the test set is sealed from training, hyperparameter tuning, threshold tuning, and calibration; evaluated **exactly once** after model freeze.
+* **Labeling consistency audit (pilot, Weeks 1–2):** Blind relabeling of 20% ($\approx 30$) control points after 1–2 weeks; target threshold Cohen's kappa $\kappa \ge 0.7$.
 
-### 4.2. Модели, калибровка и неопределенность
-* **Сравниваемые 5 моделей:**
-  1. `ESA WorldCover Proxy` (явно зафиксированный бейзлайн: класс `Shrubland (20)` внутри субальпийской маски; опционально дополнительно `Shrubland U Tree` выше $h_0$).
-  2. `Rule-based Heuristic Baseline`: $\hat{y}_{\text{rule}}(v) = \mathbb{I}(h(v) \in [h_{\min}, h_{\max}] \land \text{NDVI}(v) \ge \tau_{\text{NDVI}} \land \text{NDMI}(v) \ge \tau_{\text{NDMI}})$; пороги подбираются Grid Search строго на обучающих блоках.
-  3. `Logistic Regression (L2)` со стандартизацией (проверка необходимости нелинейности).
+### 4.2. Models, Calibration & Uncertainty
+* **5 compared models:**
+  1. `ESA WorldCover Proxy` (explicitly fixed baseline: `Shrubland (20)` class inside the subalpine mask; optionally also `Shrubland U Tree` above $h_0$).
+  2. `Rule-based Heuristic Baseline`: $\hat{y}_{\text{rule}}(v) = \mathbb{I}(h(v) \in [h_{\min}, h_{\max}] \land \text{NDVI}(v) \ge \tau_{\text{NDVI}} \land \text{NDMI}(v) \ge \tau_{\text{NDMI}})$; thresholds chosen via Grid Search strictly on training blocks.
+  3. `Logistic Regression (L2)` with feature standardization (tests necessity of nonlinearity).
   4. `RandomForest`.
-  5. `CatBoostClassifier` (основная модель; малая сетка `depth` $\in \{4, 6\}$, `l2_leaf_reg` $\in \{3, 10\}$, early stopping по пространственному фолду; обосновывается как сильный табличный бустинг с хорошими дефолтами и нативной поддержкой виртуальных ансамблей).
-* **Калибровка без отдельной калибровочной выборки (без утечек и сдвига априорной вероятности):**
-  * Platt Scaling (`sigmoid`; Isotonic исключен из-за малого объема выборки) обучается на out-of-fold предсказаниях `GroupKFold` по пространственным блокам (проверить совместимость с `FrozenEstimator` для `scikit-learn` $\ge 1.6$).
-  * Поскольку доля класса в обучении $\pi_{\text{train}}$ искусственно завышена относительно реальной доли в маске $\pi_{\text{real}}$ (оценивается по стратифицированным весам), применяется аналитическая поправка логита (Saerens et al., 2002):
+  5. `CatBoostClassifier` (primary model; compact grid `depth` $\in \{4, 6\}$, `l2_leaf_reg` $\in \{3, 10\}$, early stopping on a spatial fold; justified as strong tabular gradient boosting with robust defaults and native virtual-ensemble support).
+* **Calibration without a separate calibration split (leak-free and prior-shift corrected):**
+  * Platt Scaling (`sigmoid`; Isotonic is excluded due to small sample size) is fitted on out-of-fold predictions from spatial-block `GroupKFold` (ensure `FrozenEstimator` compatibility for `scikit-learn` $\ge 1.6$).
+  * Because training prevalence $\pi_{\text{train}}$ is artificially inflated relative to true mask prevalence $\pi_{\text{real}}$ (estimated via stratified weights), an analytical logit prior-shift correction is applied (Saerens et al., 2002):
     $$\text{logit}(P_{\text{real}}) = \text{logit}(P_{\text{train}}) + \ln\frac{\pi_{\text{real}}(1 - \pi_{\text{train}})}{\pi_{\text{train}}(1 - \pi_{\text{real}})}$$
-  * Калибровка оценивается отдельной таблицей «до/после» (`Log-Loss`, `Brier Score`, 5-биновая reliability-диаграмма с bootstrap CI), а не как «шестая модель» (Platt монотонен и не меняет PR-AUC / ROC-AUC).
-* **Эпистемическая неопределенность:** **виртуальные ансамбли CatBoost** (`virtual_ensembles_predict`, Malinin et al., ICLR 2021) $\to$ слой `unc_ens` + маска малого числа чистых наблюдений `clear_obs`.
+  * Calibration is reported in a separate before/after table (`Log-Loss`, `Brier Score`, 5-bin reliability diagram with bootstrap CIs), not as a "sixth model" (Platt scaling is monotonic and does not change PR-AUC / ROC-AUC).
+* **Epistemic uncertainty:** **CatBoost virtual ensembles** (`virtual_ensembles_predict`, Malinin et al., ICLR 2021) $\to$ `unc_ens` layer + low-observation reliability mask `clear_obs`.
 
 ---
 
-## 5. Математическая модель стоимости и движок маршрутизации (Numba $A^*$)
+## 5. Mathematical Cost Model & Routing Engine (Numba $A^*$)
 
-### 5.1. Функция стоимости (конфигурируется через `cost_config.yaml`)
-При старте сервиса из примитивов `layers_vN.npz` за $\approx 10\text{ мс}$ собираются матрица сопротивления $\eta(v)$ и 8 направленных массивов стоимости ребра (`float32`):
+### 5.1. Cost Function (Configured via `cost_config.yaml`)
+At service startup, the resistance matrix $\eta(v)$ and 8 directed edge-cost arrays (`float32`) are assembled from `layers_vN.npz` primitives in $\approx 10\text{ ms}$:
 
 $$\eta_{\text{ML}}(v) = \big(1 - P_{\text{zherep}}(v)\big) \cdot w_{\text{ESA}}(v) + P_{\text{zherep}}(v) \cdot w_{\text{zherep}}$$
 
-$$c(u \to v) = \frac{\eta_{uv} \cdot \ell_{uv}}{v_T(S_{uv})} + p_{\text{water}}(v), \quad \eta_{uv} = \frac{\eta_u + \eta_v}{2}, \quad v_T(S) = 6 \cdot e^{-3.5|S + 0.05|}\text{ км/ч}$$
+$$c(u \to v) = \frac{\eta_{uv} \cdot \ell_{uv}}{v_T(S_{uv})} + p_{\text{water}}(v), \quad \eta_{uv} = \frac{\eta_u + \eta_v}{2}, \quad v_T(S) = 6 \cdot e^{-3.5|S + 0.05|}\text{ km/h}$$
 
-где $\ell_{uv} \in \{30, 30\sqrt{2}\}\text{ м}$ — горизонтальная длина шага, $S_{uv} = (h_v - h_u)/\ell_{uv}$. Формула $\eta_{\text{ML}}(v)$ представляет собой риск-нейтральное математическое ожидание времени прохождения в модели Бернулли.
+where $\ell_{uv} \in \{30, 30\sqrt{2}\}\text{ m}$ is horizontal step length and $S_{uv} = (h_v - h_u)/\ell_{uv}$. The formula $\eta_{\text{ML}}(v)$ represents the risk-neutral expected traversal time under a Bernoulli land-cover model.
 
-* **Критическое правило приоритета троп и дорог OSM:** ячейки размеченных троп (`trail`) и подъездных дорог (`road`) **перекрывают ML-предсказание, штраф воды и барьер `slope_max_deg > 35°`**, всегда получая $\eta_{\min} = 1.0$, чтобы набитые коридоры и мосты оставались проходимыми.
-* **Нормировка весов (задана в `config/cost_config.yaml`, замораживается до запуска Эксперимента №2):**
-  * Тропа / подъездная дорога OSM: $\eta_{\min} = 1.0$.
-  * Открытый луг / полонина вне тропы (`ESA 30`): $\eta = 1.6$ (в диапазоне $1.5\text{--}1.67$, соответствует множителю Тоблера $\times 0.6$ вне троп); лес (`ESA 10`): `2.1`; кустарник (`ESA 20`): `4.5`; осыпи (`ESA 60`): `2.2`.
-  * Жереп / плотный стланик: $w_{\text{zherep}} = 15.0$ (стартовое значение из диапазона $10\text{--}30$; проверяется в чувствительности $\times \{0.5, 1, 2, 5\}$).
-  * Реки и ручьи (летняя межень): лёгкий летний брод — аддитивный штраф при входе в ячейку воды $p_{\text{water}} = 60\text{ с}$ (`water_crossing_penalty_s = 60.0`), вес `esa_weights[80] = 4.0`, `esa_water_impassable = false` (исключает движение вдоль русла при свободном поперечном переходе).
-* **Риск-неприятная стоимость (офлайн, для Эксперимента №3):** энтропийная мера риска с параметром $\theta > 0$ ($\text{ч}^{-1}$), вычисляемая через `logaddexp`:
+* **Critical OSM trail & road priority rule:** Marked trails (`trail`) and access roads (`road`) **override ML predictions, the water penalty, and the `slope_max_deg > 35°` barrier**, always receiving $\eta_{\min} = 1.0$ so established corridors and bridges remain passable.
+* **Weight normalization (defined in `config/cost_config.yaml`, frozen prior to Experiment #2):**
+  * OSM trail / access road: $\eta_{\min} = 1.0$.
+  * Off-trail open meadow / polonyna (`ESA 30`): $\eta = 1.6$ (within $1.5\text{--}1.67$, matching Tobler's $\times 0.6$ off-trail factor); forest (`ESA 10`): `2.1`; shrubland (`ESA 20`): `4.5`; scree/bare (`ESA 60`): `2.2`.
+  * Dense dwarf pine (*zherep*): $w_{\text{zherep}} = 15.0$ (baseline value within $10\text{--}30$; tested across sensitivity multipliers $\times \{0.5, 1, 2, 5\}$).
+  * Rivers & streams (summer low-water): easy summer ford — additive entry penalty $p_{\text{water}} = 60\text{ s}$ (`water_crossing_penalty_s = 60.0`), weight `esa_weights[80] = 4.0`, `esa_water_impassable = false` (discourages walking along riverbeds while permitting perpendicular crossings).
+* **Risk-averse cost (offline, Experiment #3):** Entropic risk measure parameterized by $\theta > 0$ ($\text{h}^{-1}$), computed via `logaddexp`:
   $$c_v^\theta = \frac{1}{\theta} \ln\Big[(1 - p)\,e^{\theta t_v w_{\text{ESA}}} + p\,e^{\theta t_v w_{\text{zherep}}}\Big]$$
-  где $t_v = \ell_{uv} / v_T(S_{uv})$. Мера строго аддитивна, монотонна по $p$, при $\theta \to 0$ сводится к $\mathbb{E}[t_v \eta]$, и сохраняет допустимость эвристики $A^*$ ($c_v^\theta \ge t_v \min(w_{\text{ESA}}, w_{\text{zherep}}) \ge \ell \eta_{\min} / V_{\max}$).
+  where $t_v = \ell_{uv} / v_T(S_{uv})$. This measure is strictly additive, monotonic in $p$, converges to $\mathbb{E}[t_v \eta]$ as $\theta \to 0$, and preserves $A^*$ heuristic admissibility ($c_v^\theta \ge t_v \min(w_{\text{ESA}}, w_{\text{zherep}}) \ge \ell \eta_{\min} / V_{\max}$).
 
-### 5.2. Топология графа, $A^*$ и безопасное сглаживание
-* **Жесткие барьеры ($\infty$):** `natural=cliff` (`all_touched=True`), стоячие озёра `lake` (`natural=water`, `water != 'river'`) и `slope_max_deg` $> 35^\circ$ ($|G| > 0.70$) вне `trail`/`road`.
-* **Запрет диагональных утечек (срезания углов):** диагональный переход $u \to v$ разрешен, только если обе ортогональные смежные ячейки проходимы ($\ne \infty$).
-* **Связность:** компоненты связности предрасчитываются офлайн (`scipy.ndimage.label`) для ответа «нет пути» за $O(1)$ и привязки точек A/B к ближайшей проходимой ячейке той же компоненты.
-* **Реализация $A^*$:** `Python + Numba (@njit(nogil=True, cache=True))`, собственная бинарная куча на предвыделенных массивах (`g` в `float64`, рёбра в `float32`).
-* **Допустимая и консистентная эвристика:**
-  $$h(n) = \frac{d_{\text{euclid}}(n, \text{goal}) \cdot \eta_{\min}}{V_{\max}}, \quad \eta_{\min} = 1.0, \quad V_{\max} = 6.0\text{ км/ч}$$
-  Гарантирует оптимальность пути **на дискретном 8-связном графе** при $\eta_{uv} \ge \eta_{\min}$, $v_T \le V_{\max}$, $p_{\text{water}} \ge 0$ и согласованных единицах измерения (секунды/метры).
-* **Верификация корректности и бенчмарк:**
-  * 100% совпадение стоимости с эталонной `scipy.sparse.csgraph.dijkstra` (относительная погрешность $\le 10^{-6}$) на $1000$ случайных пар;
-  * property-тесты: отсутствие $\infty$-ячеек в пути и после сглаживания, эмпирическая проверка $h \le C^*$;
-  * замер реальных `p50`/`p95`/`p99` на парах $1/5/10/20/40\text{ км}$ (честный ориентир SLA $\le 0.5\text{--}2\text{ с}$).
-* **Безопасное сглаживание:** Дуглас–Пейкер с проверкой каждого упрощенного отрезка обходом **supercover (алгоритм Amanatides–Woo)**. Упрощение принимается, только если отрезок не касается ни одной $\infty$-ячейки **и** реальная стоимость пути возрастает $\le 1\text{--}2\%$ (защита от срезания углов через жереп). Итоговое время пересчитывается по сглаженной геометрии.
-
----
-
-## 6. Инженерная реализация и Docker Compose
-
-* **Артефакты офлайн-пайплайна (`pipeline/`):**
-  * `layers_vN.npz` ($\approx 25\text{--}40\text{ МБ}$): `dem`, `slope_max`, `p_zherep`, `unc_ens`, `clear_obs`, `esa_frac[k]`, маски (`trail`, `road`, `water`, `major_river`, `lake`, `cliff`, `protected`, `subalpine`), `component_id`, `affine`, `crs`;
-  * `manifest.json`: версия данных, хэши исходников, параметры сетки `crsTransform`, версия модели;
-  * `cost_config.yaml`: таблица весов классов и штрафов;
-  * предрендеренные PNG-оверлеи $P_{\text{zherep}}$ и `unc_ens` в проекции `EPSG:3857` (`gdalwarp`).
-* **Бэкенд (`FastAPI`, 1 процесс + threadpool):** загрузка матриц в RAM и прогрев Numba JIT при старте (один процесс исключает дублирование массивов по воркерам; `nogil=True` обеспечивает параллелизм).
-  * `POST /route` — принимает координаты A/B и режим (`esa` / `ml`), возвращает GeoJSON маршрута, профиль высот, оценку времени (диапазоном, например $\pm 30\%$), флаги сегментов (доля вне троп, высокая неопределенность `unc_ens`, `clear_obs` ниже порога, уклон $> 25^\circ$, переходы рек, заповедные зоны) и `data_version`.
-  * `POST /gpx` — stateless-генерация GPX (`gpxpy`) из переданной геометрии.
-* **Фронтенд (`static/`):** одна HTML/JS страница на **Leaflet** (без сборщика, без React и без MapLibre):
-  * клик A/B $\to$ переключатель или одновременный показ **«ESA-маршрут vs ML-маршрут»**;
-  * оверлеи $P_{\text{zherep}}$ и `unc_ens` (`L.imageOverlay`), раскраска рисковых сегментов;
-  * профиль высот, скачивание GPX, обработка «нет пути» и привязки точек;
-  * явный дисклеймер (разрешение $30\text{ м}$, даты снимков, летняя межень, заповедные зоны, не учитывает погоду/бурелом/мелкие скалы, не замена навыкам навигации).
-* **Контейнеризация (`Dockerfile` + `docker-compose.yml`):**
-  * один сервис-контейнер, запуск командой `docker compose up --build`;
-  * `layers_vN.npz`, `manifest.json` и `cost_config.yaml` монтируются через `volumes` в режиме `:ro` (смена весов без пересборки образа);
-  * кэш Numba сохраняется в образе или томе для быстрого холодного старта.
+### 5.2. Graph Topology, $A^*$ & Topologically Safe Smoothing
+* **Hard barriers ($\infty$):** `natural=cliff` (`all_touched=True`), standing lakes `lake` (`natural=water`, `water != 'river'`), and `slope_max_deg` $> 35^\circ$ ($|G| > 0.70$) outside `trail`/`road`.
+* **No diagonal corner-cutting:** A diagonal transition $u \to v$ is allowed only when both orthogonally adjacent cells are passable ($\ne \infty$).
+* **Connectivity:** Connected components are precomputed offline (`scipy.ndimage.label`) for $O(1)$ unreachability responses and snapping A/B endpoints to the nearest passable cell in the same component.
+* **$A^*$ implementation:** `Python + Numba (@njit(nogil=True, cache=True))` using a custom binary heap over preallocated arrays (`g` in `float64`, edge weights in `float32`).
+* **Admissible and consistent heuristic:**
+  $$h(n) = \frac{d_{\text{euclid}}(n, \text{goal}) \cdot \eta_{\min}}{V_{\max}}, \quad \eta_{\min} = 1.0, \quad V_{\max} = 6.0\text{ km/h}$$
+  Guarantees exact path optimality **on the discrete 8-connected graph** whenever $\eta_{uv} \ge \eta_{\min}$, $v_T \le V_{\max}$, $p_{\text{water}} \ge 0$, and SI units (seconds/meters) are consistent.
+* **Correctness verification & benchmark:**
+  * 100% cost match against reference `scipy.sparse.csgraph.dijkstra` (relative error $\le 10^{-6}$) on $1,000$ random pairs;
+  * property tests: zero $\infty$-cells on raw and smoothed paths, empirical check $h \le C^*$;
+  * measured `p50`/`p95`/`p99` latencies across $1/5/10/20/40\text{ km}$ pairs (realistic SLA target $\le 0.5\text{--}2\text{ s}$).
+* **Safe smoothing:** Douglas–Peucker simplification validating each candidate chord via **supercover traversal (Amanatides–Woo algorithm)**. A shortcut is accepted only if it touches zero $\infty$-cells **and** increases actual route cost by $\le 1\text{--}2\%$ (preventing corner-cutting through dwarf pine). Final duration is recomputed along the smoothed geometry.
 
 ---
 
-## 7. Протокол экспериментов
+## 6. Engineering Implementation & Docker Compose
 
-### 7.1. Эксперимент №1 (уровень пикселей — классификация, абляция, калибровка)
-* **Сравнение 5 моделей** (`ESA-proxy`, `Rule-based`, `LogReg`, `RF`, `CatBoost`) на закрытом `Gold Standard Test Set` ($150$ стратифицированных точек):
-  * Recall и Precision по целевому классу (с интервалами Уилсона), $F_2$, PR-AUC (с указанием доли класса), ROC-AUC; Accuracy — справочно;
-  * 95% доверительные интервалы бутстрепом по пространственным блокам + парный тест Макнемара (с оговоркой, что при $n=150$ статистическая мощность направлена на сравнение `CatBoost` против `ESA-proxy` и `Rule-based`, а `RF` и `CatBoost` могут оказаться статистически неразличимы).
-* **Ablation Study:** `Только рельеф (FABDEM)` $\to$ `S2 лето (mean)` $\to$ `S2 лето (mean) + FABDEM` $\to$ `+ 10м std` $\to$ `+ S2 осень (NDVI/NDMI)`.
-* **Доказательство корректности валидации:** сравнение **Random CV vs Spatial CV** на train (завышение метрик при утечке) + **кривая обучения** ($25/50/75/100\%$ полигонов).
-* **Анализ калибровки (`CatBoost`):** таблица «до/после Platt + Saerens» (`Log-Loss`, `Brier Score`, 5-биновая reliability-диаграмма с CI).
-
-### 7.2. Эксперимент №2 (уровень решений — валидация маршрутизации)
-* **Конфигурации:** `A` (Тоблер без поверхности), `B` (Тоблер + ESA), `B+` (ESA + Rule-based), `ML-Router` (ESA + откалиброванный CatBoost).
-* **Основная объективная метрика (не зависит от GPX):** на $100+$ парах A–B, пересекающих отложенные тестовые блоки, измеряется **длина вторжения** маршрута в проверенные тестовые полигоны стланика и **перерасход времени** относительно `B` (парный критерий Уилкоксона). *Опционально:* если к концу 2-й недели реальных off-trail GPX окажется мало, дорисовываются 1–2 компактных эталонных участка для расчета **regret** относительно `Oracle`: $C^*(\text{pred}) - C^*(\text{oracle})$.
-* **Проверка на реальных GPX-треках (вторичная / параллельная):** нарезка **off-trail сегментов** длиной $\ge 300\text{ м}$ за пределами 30-метрового буфера троп OSM — метрики дискретный Фреше и Corridor Overlap ($50\text{ м}$). DTW и MAE по времени исключены.
-
-### 7.3. Эксперимент №3 (чувствительность, риск и анализ ошибок)
-* **Анализ чувствительности и кривая Парето:** вариация $w_{\text{zherep}} \times \{0.5, 1, 2, 5\}$ и параметра энтропийного риска $\theta$ $\to$ кривая Парето «длина вторжения vs крюк по времени» + проверка сохранения порядка конфигураций (`ML > ESA > A`).
-* **Валидация неопределенности:** кривая **«риск–покрытие»** (selective prediction) по `unc_ens` виртуальных ансамблей `CatBoost`.
-* **Анализ ошибок по стратам:** разбор ошибок по экспозициям, теням северных каров, смешанным ячейкам и ольхе + визуальный разбор 3–4 конкретных кейсов (включая эксплуатацию связных FN-дыр оптимизатором $A^*$).
+* **Offline pipeline artifacts (`pipeline/`):**
+  * `layers_vN.npz` ($\approx 25\text{--}40\text{ MB}$): `dem`, `slope_max`, `p_zherep`, `unc_ens`, `clear_obs`, `esa_frac[k]`, masks (`trail`, `road`, `water`, `major_river`, `lake`, `cliff`, `protected`, `subalpine`), `component_id`, `affine`, `crs`;
+  * `manifest.json`: data version, source file hashes, `crsTransform` grid metadata, model version;
+  * `cost_config.yaml`: land-cover traversal weights and penalties;
+  * pre-rendered $P_{\text{zherep}}$ and `unc_ens` PNG overlays in `EPSG:3857` (`gdalwarp`).
+* **Backend (`FastAPI`, 1 worker process + threadpool):** Loads matrices into RAM and warms up Numba JIT at startup (a single process avoids duplicating matrices across workers; `nogil=True` enables concurrency).
+  * `POST /route` — accepts A/B coordinates and routing mode (`esa` / `ml`), returns route GeoJSON, elevation profile, time estimate range (e.g., $\pm 30\%$), segment risk flags (off-trail share, high `unc_ens`, low `clear_obs`, slope $> 25^\circ$, stream crossings, protected areas), and `data_version`.
+  * `POST /gpx` — stateless GPX generation (`gpxpy`) from submitted geometry.
+* **Frontend (`static/`):** Single HTML/JS page on **Leaflet** (no bundler, no React, no MapLibre):
+  * A/B click interaction $\to$ toggle or side-by-side **"ESA route vs ML route"** comparison;
+  * $P_{\text{zherep}}$ and `unc_ens` overlays (`L.imageOverlay`), risk-colored route segments;
+  * elevation profile, GPX download, unreachable/snapping feedback;
+  * explicit disclaimer ($30\text{ m}$ resolution, imagery dates, summer low-water assumption, protected areas, excludes weather/windfall/micro-cliffs, not a substitute for navigation skills).
+* **Containerization (`Dockerfile` + `docker-compose.yml`):**
+  * single service container launched via `docker compose up --build`;
+  * `layers_vN.npz`, `manifest.json`, and `cost_config.yaml` mounted as `:ro` volumes (weight updates require no image rebuild);
+  * Numba cache persisted inside the image or volume for fast cold starts.
 
 ---
 
-## 8. Дорожная карта на 12 недель (параллельный E2E-подход)
+## 7. Experimental Protocol
 
-| Недели | Этап | Ключевые задачи | Контрольная точка |
+### 7.1. Experiment #1 (Pixel Level — Classification, Ablation, Calibration)
+* **5-model comparison** (`ESA-proxy`, `Rule-based`, `LogReg`, `RF`, `CatBoost`) on the sealed `Gold Standard Test Set` ($150$ stratified points):
+  * Target-class Recall and Precision (with Wilson intervals), $F_2$, PR-AUC (with base class prevalence reported), ROC-AUC; Accuracy for reference only;
+  * 95% spatial-block bootstrap confidence intervals + paired McNemar's test (explicitly noting that at $n=150$, statistical power targets `CatBoost` vs `ESA-proxy` and `Rule-based`, whereas `RF` and `CatBoost` may be statistically indistinguishable).
+* **Ablation Study:** `Topography only (FABDEM)` $\to$ `S2 summer (mean)` $\to$ `S2 summer (mean) + FABDEM` $\to$ `+ 10 m std` $\to$ `+ S2 autumn (NDVI/NDMI)`.
+* **Validation integrity proof:** **Random CV vs Spatial CV** comparison on train (metric inflation under spatial leakage) + **learning curve** ($25/50/75/100\%$ of polygons).
+* **Calibration analysis (`CatBoost`):** Before/after Platt + Saerens table (`Log-Loss`, `Brier Score`, 5-bin reliability diagram with CIs).
+
+### 7.2. Experiment #2 (Decision Level — Routing Validation)
+* **Configurations:** `A` (Tobler without land cover), `B` (Tobler + ESA), `B+` (ESA + Rule-based), `ML-Router` (ESA + calibrated CatBoost).
+* **Primary objective metric (GPX-independent):** Across $100+$ A–B pairs traversing held-out test blocks, measure route **intrusion length** into verified test dwarf-pine polygons and **time overhead** relative to `B` (paired Wilcoxon signed-rank test). *Optional:* if real off-trail GPX tracks remain scarce by the end of Week 2, digitize 1–2 compact reference areas to compute **regret** relative to `Oracle`: $C^*(\text{pred}) - C^*(\text{oracle})$.
+* **Real GPX track validation (secondary / parallel):** Extract **off-trail segments** of length $\ge 300\text{ m}$ outside a 30 m OSM trail buffer — discrete Fréchet distance and Corridor Overlap ($50\text{ m}$). DTW and GPX duration MAE are excluded.
+
+### 7.3. Experiment #3 (Sensitivity, Risk & Error Analysis)
+* **Sensitivity analysis & Pareto curve:** Vary $w_{\text{zherep}} \times \{0.5, 1, 2, 5\}$ and entropic risk parameter $\theta$ $\to$ Pareto curve ("intrusion length vs time detour") + check configuration ranking preservation (`ML > ESA > A`).
+* **Uncertainty validation:** **Risk–coverage curve** (selective prediction) over CatBoost virtual-ensemble `unc_ens`.
+* **Stratified error analysis:** Error breakdown by slope aspect, shaded northern cirques, mixed cells, and green alder + visual walk-through of 3–4 concrete cases (including connected FN holes exploited by the $A^*$ optimizer).
+
+---
+
+## 8. 12-Week Roadmap (Parallel E2E Approach)
+
+| Weeks | Stage | Key Tasks | Milestone Gate |
 | :--- | :--- | :--- | :--- |
-| **1–2** | **GEE, Пилот с тестом на сигнал и E2E-прототип** | 1. Выгрузка выровненных GeoTIFF из GEE (`S2_SR_HARMONIZED`, `Cloud Score+`, `crsTransform`, лето+осень, red-edge, 10м `std`, `FABDEM` bilinear, доли ESA, `clear_obs`) + слои OSM (`cliff`, реки, тропы, заповедник).<br>2. **Пилот разметки + тест на нулевой сигнал:** 15–20 полигонов и $\approx 40$ точек, слепая переразметка ($\kappa \ge 0.7$), быстрый прогон RF «только рельеф vs рельеф + S2» и инвентаризация off-trail GPX.<br>3. **Сквозной прототип:** базовый $A^*$ (ESA + Тоблер) + минимальная страница Leaflet в `docker-compose`. | Подтвержденный сигнал S2, $\kappa \ge 0.7$, работающий E2E-прототип |
-| **3–4** | **Финальная разметка, ML и Эксперимент №1** | 1. Завершение разметки (60–80 полигонов с лимитом 25–50 пикс./полигон + 150 стратифицированных тест. точек по сетке $3 \times 3$).<br>2. Обучение `ESA-proxy`, `Rule`, `LogReg`, `RF`, `CatBoost`; Random vs Spatial CV, абляция, кривая обучения, OOF Platt + Saerens, виртуальные ансамбли.<br>3. Однократная оценка на закрытом тесте (**Эксперимент №1**), сборка `layers_v1.npz` + `manifest.json`.<br>4. Старт написания пояснительной записки ($\approx 20\%$ времени еженедельно). | **G1 (конец 4-й нед.):** заморозка модели v1 и `layers_v1.npz` |
-| **5–6** | **Ядро Numba $A^*$ и Сглаживание** | 1. Парсинг `cost_config.yaml`, приоритет троп OSM, водные штрафы, барьеры `cliff`/`slope_max`, запрет срезания углов, компоненты связности.<br>2. $A^*$ на Numba с бинарной кучей + верификация эталонной Дейкстрой (`scipy`) на 1000 парах.<br>3. Сглаживание Дугласа–Пейкера + supercover ($\le 1\text{--}2\%$), property-тесты и бенчмарк `p50`/`p95`. | **G2 (конец 6-й нед.):** 100% совпадение с эталоном, измеренная задержка |
-| **7–8** | **Эксперименты №2 и №3** | 1. Фиксация весов в `cost_config.yaml` строго до теста.<br>2. Прогон **Эксперимента №2** (вторжение в отложенные полигоны + off-trail GPX сегменты) и **Эксперимента №3** (чувствительность $\times\{0.5, 1, 2, 5\}$, энтропийный риск $\theta$, Парето, риск–покрытие, разбор ошибок).<br>3. Графики, таблицы и черновик экспериментальной главы. | Готовые результаты всех 3 экспериментов |
-| **9–10** | **Веб-демо и Docker Compose** | 1. Финализация FastAPI (`/route`, `/gpx`, флаги сегментов).<br>2. Leaflet UI: переключатель `ESA vs ML`, PNG-оверлеи $P$ и `unc_ens`, профиль высот, GPX, дисклеймер.<br>3. Финальная сборка `Dockerfile` + `docker-compose.yml`, проверка 3 сценариев демо. | **G3 (конец 10-й нед.):** заморозка функционала |
-| **11–12** | **Текст, Презентация, Защита** | 1. Доработка и вычитка пояснительной записки (включая честный раздел ограничений: объем выборки $n=150$, отсутствие полевой проверки, лицензия FABDEM `CC BY-NC-SA 4.0`, летняя межень).<br>2. Презентация, запись запасного видео демо, прогон защиты. | Готовый диплом и демо к защите |
+| **1–2** | **GEE, Null-Signal Pilot & E2E Prototype** | 1. Export aligned GeoTIFFs from GEE (`S2_SR_HARMONIZED`, `Cloud Score+`, `crsTransform`, summer+autumn, red-edge, 10 m `std`, `FABDEM` bilinear, ESA fractions, `clear_obs`) + OSM layers (`cliff`, rivers, trails, protected areas).<br>2. **Labeling pilot + null-signal test:** 15–20 polygons and $\approx 40$ points, blind relabeling ($\kappa \ge 0.7$), quick RF run ("topography only vs topography + S2"), and off-trail GPX inventory.<br>3. **End-to-end prototype:** baseline $A^*$ (ESA + Tobler) + minimal Leaflet page in `docker-compose`. | Confirmed S2 signal, $\kappa \ge 0.7$, working E2E prototype |
+| **3–4** | **Final Labeling, ML & Experiment #1** | 1. Complete labeling (60–80 polygons capped at 25–50 px/polygon + 150 stratified $3 \times 3$ test cells).<br>2. Train `ESA-proxy`, `Rule`, `LogReg`, `RF`, `CatBoost`; Random vs Spatial CV, ablation, learning curve, OOF Platt + Saerens, virtual ensembles.<br>3. Single-shot evaluation on sealed test set (**Experiment #1**), build `layers_v1.npz` + `manifest.json`.<br>4. Start thesis write-up ($\approx 20\%$ weekly time allocation). | **G1 (end of Week 4):** freeze model v1 and `layers_v1.npz` |
+| **5–6** | **Numba $A^*$ Core & Smoothing** | 1. Parse `cost_config.yaml`, OSM trail priority, water penalties, `cliff`/`slope_max` barriers, no corner-cutting, connected components.<br>2. Numba $A^*$ with binary heap + verification against SciPy Dijkstra on 1,000 pairs.<br>3. Douglas–Peucker + supercover smoothing ($\le 1\text{--}2\%$), property tests, and `p50`/`p95` benchmark. | **G2 (end of Week 6):** 100% match with reference, measured latency |
+| **7–8** | **Experiments #2 & #3** | 1. Freeze `cost_config.yaml` weights strictly prior to testing.<br>2. Run **Experiment #2** (intrusion into held-out polygons + off-trail GPX segments) and **Experiment #3** (sensitivity $\times\{0.5, 1, 2, 5\}$, entropic risk $\theta$, Pareto, risk–coverage, error breakdown).<br>3. Figures, tables, and draft of the experimental chapter. | Complete results for all 3 experiments |
+| **9–10** | **Web Demo & Docker Compose** | 1. Finalize FastAPI (`/route`, `/gpx`, segment flags).<br>2. Leaflet UI: `ESA vs ML` toggle, $P$ and `unc_ens` PNG overlays, elevation profile, GPX, disclaimer.<br>3. Final `Dockerfile` + `docker-compose.yml` build, validate 3 demo scenarios. | **G3 (end of Week 10):** feature freeze |
+| **11–12** | **Thesis Text, Slides & Defense** | 1. Finalize and proofread thesis (including candid limitations section: sample size $n=150$, no field survey, FABDEM `CC BY-NC-SA 4.0` license, summer low-water scope).<br>2. Slides, backup demo recording, defense rehearsal. | Thesis and demo ready for defense |
 
-*Правило контроля сроков:* при срыве G1/G2 первыми сокращаются `RandomForest` и оверлей `unc_ens` в UI — но не абляция, не верификация $A^*$ и не текст.
-
----
-
-## 9. Обновленные тезисы к защите перед ГЭК (формулировки до эксперимента)
-
-1. **Корректный мультисезонный GIS-пайплайн:** выровненная 30-метровая сетка (`EPSG:32635`, `crsTransform`), гармонизированная коллекция `S2_SR_HARMONIZED` (`reduceResolution`, текстура `std` строго по $10\text{ м}$), red-edge каналы, фенологический контраст «лето–осень» и долевое представление ESA WorldCover исключают артефакты ресемплинга и позволяют проверить вклад спектров сверх рельефа FABDEM ($H_2$).
-2. **Строгая пространственная валидация ML:** пространственное блочное разбиение исключает завышение метрик от автокорреляции (подтверждается сравнением Random CV vs Spatial CV), а сравнение `CatBoost` с явно заданным `ESA-proxy`, `Rule-based` и `LogReg` на стратифицированном слепом тесте оценивается с доверительными интервалами и тестом Макнемара ($H_1$).
-3. **Байесовски согласованная стоимость и топологически безопасный поиск пути:** OOF-калибровка Platt Scaling с поправкой на сдвиг априорной вероятности (Saerens, 2002) позволяет задавать линейное матожидание стоимости и энтропийную меру риска $c_v^\theta$ без потери допустимости эвристики $A^*$; виртуальные ансамбли `CatBoost` оценивают эпистемическую неопределенность, а запрет диагональных утечек, приоритет троп OSM и supercover-сглаживание гарантируют корректность траектории на дискретном графе (верифицировано эталонной Дейкстрой).
-4. **Оценка на уровне решений:** пиксельные метрики не отражают эксплуатацию связных FN-ошибок оптимизатором $A^*$; проверка на уровне маршрутов (длина вторжения в отложенные заросли, off-trail сегменты GPX и кривая Парето по весам и риску $\theta$) оценивает практическую ценность ML-уточнения ($H_3$).
+*Schedule-protection rule:* If G1/G2 slips, cut `RandomForest` and the UI `unc_ens` overlay first — never cut ablation, $A^*$ verification, or the thesis write-up.
 
 ---
 
-## 10. Ключевые источники для цитирования в дипломе
+## 9. Defense Theses (Pre-Experimental Formulations)
 
-* Пространственная валидация и оценка точности карт: Roberts et al. (2017, *Ecography*); Valavi et al. (2019, *Methods Ecol. Evol.*); Ploton et al. (2020, *Nature Communications*); Olofsson et al. (2014, *RSE*); Stehman & Foody (2019, *RSE*).
-* Калибровка, сдвиг априорной вероятности и бустинг: Platt (1999); Saerens et al. (2002, *Neural Computation*); Niculescu-Mizil & Caruana (2005, *ICML*); Prokhorenkova et al. (2018, *NeurIPS*, CatBoost); Malinin et al. (2021, *ICLR*, виртуальные ансамбли CatBoost).
-* Данные и маршрутизация: Hawker et al. (2022, *Environ. Res. Lett.*, FABDEM); Zanaga et al. (2021/2022, ESA WorldCover); Pasquarella et al. (2023, *CVPRW*, Cloud Score+); Tobler (1993); Hart, Nilsson & Raphael (1968, $A^*$); Amanatides & Woo (1987, supercover voxel traversal).
+1. **Rigorous multi-season GIS pipeline:** An aligned 30 m grid (`EPSG:32635`, `crsTransform`), harmonized `S2_SR_HARMONIZED` (`reduceResolution`, `std` strictly at $10\text{ m}$), red-edge bands, summer–autumn phenological contrast, and fractional ESA WorldCover prevent resampling artifacts and isolate spectral signal beyond FABDEM topography ($H_2$).
+2. **Strict spatial ML validation:** Spatial block partitioning eliminates spatial-autocorrelation optimism (confirmed by Random CV vs Spatial CV), while comparing `CatBoost` against explicit `ESA-proxy`, `Rule-based`, and `LogReg` baselines on a stratified blind test set is quantified with confidence intervals and McNemar's test ($H_1$).
+3. **Bayesian-consistent cost & topologically safe pathfinding:** OOF Platt Scaling with Saerens (2002) prior-shift correction enables both risk-neutral expected cost and additive entropic risk $c_v^\theta$ without breaking $A^*$ heuristic admissibility; CatBoost virtual ensembles quantify epistemic uncertainty, while no diagonal corner-cutting, OSM trail priority, and supercover smoothing guarantee trajectory validity on the discrete graph (verified against reference Dijkstra).
+4. **Decision-level evaluation:** Pixel metrics alone miss connected FN holes exploited by the $A^*$ optimizer; route-level evaluation (intrusion length into held-out thickets, off-trail GPX segments, and the weight/risk $\theta$ Pareto frontier) directly measures practical utility of ML refinement ($H_3$).
+
+---
+
+## 10. Key References for Thesis Citations
+
+* Spatial validation & map accuracy: Roberts et al. (2017, *Ecography*); Valavi et al. (2019, *Methods Ecol. Evol.*); Ploton et al. (2020, *Nature Communications*); Olofsson et al. (2014, *RSE*); Stehman & Foody (2019, *RSE*).
+* Calibration, prior shift & boosting: Platt (1999); Saerens et al. (2002, *Neural Computation*); Niculescu-Mizil & Caruana (2005, *ICML*); Prokhorenkova et al. (2018, *NeurIPS*, CatBoost); Malinin et al. (2021, *ICLR*, CatBoost virtual ensembles).
+* Geodata & routing: Hawker et al. (2022, *Environ. Res. Lett.*, FABDEM); Zanaga et al. (2021/2022, ESA WorldCover); Pasquarella et al. (2023, *CVPRW*, Cloud Score+); Tobler (1993); Hart, Nilsson & Raphael (1968, $A^*$); Amanatides & Woo (1987, supercover voxel traversal).

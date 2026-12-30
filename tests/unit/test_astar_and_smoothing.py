@@ -1,4 +1,7 @@
-"""Модульные и регрессионные тесты для router/astar.py (Numba A*, supercover, сглаживание, статистика)."""
+"""Unit and regression tests for router/astar.py (Numba A*, supercover, smoothing, statistics).
+
+[RU] Модульные и регрессионные тесты для router/astar.py (Numba A*, supercover, сглаживание, статистика).
+"""
 
 from __future__ import annotations
 
@@ -23,7 +26,8 @@ pytestmark = pytest.mark.unit
 
 
 # ---------------------------------------------------------------------------
-# astar_search: базовые, граничные, лабиринт, decrease-key, недостижимость
+# astar_search: basic, boundary, maze, decrease-key, and unreachability cases
+# [RU] astar_search: базовые, граничные, лабиринт, decrease-key, недостижимость
 # ---------------------------------------------------------------------------
 
 
@@ -56,10 +60,12 @@ def test_astar_single_step_orthogonal_and_diagonal(layers_factory, base_cost_con
 
 def test_astar_blocks_diagonal_leak_and_matches_dijkstra_in_maze(layers_factory, base_cost_config) -> None:
     layers = layers_factory(h=10, w=10)
-    # Диагональная стена обрывов от (0, 5) до (5, 0) с «шахматными» стыками — утечка запрещена!
+    # Cliff wall with checkerboard corner contacts — no diagonal corner-cutting allowed.
+    # [RU] Диагональная стена обрывов от (0, 5) до (5, 0) с «шахматными» стыками — утечка запрещена!
     for k in range(1, 8):
         layers["cliff"][k, 5] = True
-    # Проход только внизу (8, 5) и (9, 5), но перекроем диагональный угол ещё одним обрывом
+    # Passage only at the bottom (8, 5) and (9, 5), but block the diagonal corner with another cliff.
+    # [RU] Проход только внизу (8, 5) и (9, 5), но перекроем диагональный угол ещё одним обрывом
     layers["cliff"][0, 5] = True
     layers["cliff"][8, 4] = True
     layers["cliff"][9, 5] = True
@@ -69,13 +75,15 @@ def test_astar_blocks_diagonal_leak_and_matches_dijkstra_in_maze(layers_factory,
     ec = g["edge_cost"]
     csr = build_csr_graph(ec)
 
-    # Из (2, 2) в (2, 8): проход в (8, 5) блокирован с угла (8, 4)+(9, 5) -> целиком недостижимо!
+    # From (2, 2) to (2, 8): passage at (8, 5) is corner-blocked by (8, 4)+(9, 5) -> unreachable.
+    # [RU] Из (2, 2) в (2, 8): проход в (8, 5) блокирован с угла (8, 4)+(9, 5) -> целиком недостижимо!
     cost_inf, r_inf, c_inf, _ = astar_search(ec, 2, 2, 2, 8, g["cell_size_m"], g["eta_min"], g["max_speed_ms"])
     d_inf = float(dijkstra(csr, directed=True, indices=2 * 10 + 2, return_predecessors=False)[2 * 10 + 8])
     assert math.isinf(cost_inf) and math.isinf(d_inf)
     assert len(r_inf) == 0 and len(c_inf) == 0
 
-    # Открываем (9, 5) -> теперь путь существует в обход снизу и совпадает с Дейкстрой
+    # Unblock (9, 5) -> a bottom detour now exists and matches reference Dijkstra.
+    # [RU] Открываем (9, 5) -> теперь путь существует в обход снизу и совпадает с Дейкстрой
     layers["cliff"][9, 5] = False
     g2 = build_graph(layers, base_cost_config, mode="esa")
     ec2 = g2["edge_cost"]
@@ -88,11 +96,17 @@ def test_astar_blocks_diagonal_leak_and_matches_dijkstra_in_maze(layers_factory,
 
 
 def test_astar_triggers_heap_decrease_key_and_sift_operations(layers_factory, base_cost_config) -> None:
-    """Граф, где узел сначала попадает в кучу дорогим прямым шагом (жереп), а затем улучшается обходом по тропе."""
+    """Test heap decrease-key when a costly direct dwarf pine (zherep) step is improved via a trail detour.
+
+    [RU] Граф, где узел сначала попадает в кучу дорогим прямым шагом (жереп),
+    а затем улучшается обходом по тропе.
+    """
     layers = layers_factory(h=9, w=12, default_esa_class=30)
-    # Прямая линия row=4 — плотный жереп (w=15)
+    # Straight line along row=4 — dense dwarf pine (zherep, w=15).
+    # [RU] Прямая линия row=4 — плотный жереп (w=15)
     layers["p_zherep"][4, 2:10] = 1.0
-    # Обходная тропа чуть выше (row=2, w=1.0)
+    # Detour trail just above (row=2, w=1.0).
+    # [RU] Обходная тропа чуть выше (row=2, w=1.0)
     layers["trail"][2:5, 1] = True
     layers["trail"][2, 1:11] = True
     layers["trail"][2:5, 10] = True
@@ -105,13 +119,15 @@ def test_astar_triggers_heap_decrease_key_and_sift_operations(layers_factory, ba
     cost_d = float(dijkstra(csr, directed=True, indices=4 * 12 + 1, return_predecessors=False)[4 * 12 + 10])
     assert abs(cost_a - cost_d) / cost_d <= 1e-6
     assert expanded > 5
-    # Маршрут действительно обходит жереп по тропе (row=2)
+    # Route detours around dwarf pine (zherep) along the trail (row=2).
+    # [RU] Маршрут действительно обходит жереп по тропе (row=2)
     assert 2 in rows.tolist()
 
 
 def test_astar_asymmetric_slope_matches_dijkstra_both_directions(layers_factory, base_cost_config) -> None:
     layers = layers_factory(h=8, w=8)
-    # Крутой равномерный уклон с запада на восток (+4 м на ячейку)
+    # Steep uniform slope rising from west to east (+4 m per cell).
+    # [RU] Крутой равномерный уклон с запада на восток (+4 м на ячейку)
     for c in range(8):
         layers["dem"][:, c] = 1400.0 + 4.0 * c
 
@@ -137,17 +153,17 @@ def test_astar_asymmetric_slope_matches_dijkstra_both_directions(layers_factory,
 @pytest.mark.parametrize(
     "r0,c0,r1,c1",
     [
-        (3, 3, 3, 3),   # вырожденный
-        (2, 1, 2, 7),   # восток
-        (2, 7, 2, 1),   # запад
-        (1, 4, 6, 4),   # юг
-        (6, 4, 1, 4),   # север
+        (3, 3, 3, 3),   # degenerate | [RU] вырожденный
+        (2, 1, 2, 7),   # east | [RU] восток
+        (2, 7, 2, 1),   # west | [RU] запад
+        (1, 4, 6, 4),   # south | [RU] юг
+        (6, 4, 1, 4),   # north | [RU] север
         (0, 0, 4, 4),   # +45°
         (4, 4, 0, 0),   # -135°
         (0, 4, 4, 0),   # +135°
         (4, 0, 0, 4),   # -45°
-        (0, 0, 3, 7),   # пологий наклон
-        (7, 3, 0, 0),   # крутой обратный наклон
+        (0, 0, 3, 7),   # gentle slope | [RU] пологий наклон
+        (7, 3, 0, 0),   # steep reverse slope | [RU] крутой обратный наклон
     ],
 )
 def test_supercover_ray_cells_invariants(r0: int, c0: int, r1: int, c1: int) -> None:
@@ -160,37 +176,48 @@ def test_supercover_ray_cells_invariants(r0: int, c0: int, r1: int, c1: int) -> 
 
 
 def test_supercover_exact_diagonal_visits_both_orthogonal_corner_cells() -> None:
-    """Точно диагональный луч обязан посещать оба ортогональных соседа каждого угла (dt == 0.0)."""
+    """Ensure an exact diagonal ray visits both orthogonal corner neighbors (dt == 0.0).
+
+    [RU] Точно диагональный луч обязан посещать оба ортогональных соседа каждого угла (dt == 0.0).
+    """
     cells = supercover_ray_cells(0, 0, 2, 2)
     coords = [(r, c) for r, c, _ in cells]
     assert (0, 1) in coords and (1, 0) in coords
     assert (1, 2) in coords and (2, 1) in coords
-    # Ортогональные углы имеют dt == 0.0
+    # Orthogonal corner cells have dt == 0.0.
+    # [RU] Ортогональные углы имеют dt == 0.0
     zero_dt_coords = {(r, c) for r, c, dt in cells if dt == 0.0}
     assert {(0, 1), (1, 0), (1, 2), (2, 1)}.issubset(zero_dt_coords)
 
 
 # ---------------------------------------------------------------------------
-# _douglas_peucker_indices и smooth_route_supercover (вкл. регрессии B2 и B4)
+# _douglas_peucker_indices and smooth_route_supercover (incl. regressions B2 & B4)
+# [RU] _douglas_peucker_indices и smooth_route_supercover (вкл. регрессии B2 и B4)
 # ---------------------------------------------------------------------------
 
 
 def test_douglas_peucker_edge_cases() -> None:
-    # <= 2 точек
+    # <= 2 points.
+    # [RU] <= 2 точек
     assert _douglas_peucker_indices(np.array([[0.0, 0.0]]), 0.5) == [0]
     assert _douglas_peucker_indices(np.array([[0.0, 0.0], [1.0, 1.0]]), 0.5) == [0, 1]
 
-    # Коллинеарные точки схлопываются в [0, n-1]
+    # Collinear points collapse to [0, n-1].
+    # [RU] Коллинеарные точки схлопываются в [0, n-1]
     line = np.column_stack([np.arange(10, dtype=np.float64), np.zeros(10, dtype=np.float64)])
     assert _douglas_peucker_indices(line, 0.5) == [0, 9]
 
-    # Вырожденный замкнутый отрезок (p0 == p1) покрывает ветку seg_len2 <= 1e-12
+    # Degenerate closed segment (p0 == p1) exercises the seg_len2 <= 1e-12 branch.
+    # [RU] Вырожденный замкнутый отрезок (p0 == p1) покрывает ветку seg_len2 <= 1e-12
     loop = np.array([[0.0, 0.0], [0.0, 3.0], [0.0, 0.0]], dtype=np.float64)
     assert _douglas_peucker_indices(loop, 0.5) == [0, 1, 2]
 
 
 def test_regression_b2_smooth_route_two_nodes_returns_real_edge_cost(layers_factory, base_cost_config) -> None:
-    """Регрессия B2: 1-шаговый маршрут (len==2) не должен обнулять стоимость при сглаживании."""
+    """Regression B2: a 1-step route (len==2) must not zero out its cost during smoothing.
+
+    [RU] Регрессия B2: 1-шаговый маршрут (len==2) не должен обнулять стоимость при сглаживании.
+    """
     layers = layers_factory(h=6, w=6)
     g = build_graph(layers, base_cost_config, mode="esa")
     ec = g["edge_cost"]
@@ -204,7 +231,8 @@ def test_regression_b2_smooth_route_two_nodes_returns_real_edge_cost(layers_fact
     assert sm_cost == pytest.approx(raw_cost, rel=1e-6)
     assert sm_cost > 0.0
 
-    # А для 1-точечного маршрута (start == goal) стоимость действительно 0.0
+    # For a 1-point route (start == goal), the cost is genuinely 0.0.
+    # [RU] А для 1-точечного маршрута (start == goal) стоимость действительно 0.0
     sm_r1, sm_c1, sm_cost1 = smooth_route_supercover(
         np.array([2], dtype=np.int32), np.array([2], dtype=np.int32), ec, layers, g, base_cost_config
     )
@@ -214,7 +242,8 @@ def test_regression_b2_smooth_route_two_nodes_returns_real_edge_cost(layers_fact
 def test_smooth_route_simplifies_straight_line_and_blocks_cliff_and_zherep_shortcuts(
     layers_factory, base_cost_config
 ) -> None:
-    # 1. Прямой путь по ровному лугу упрощается до 2 точек
+    # 1. Straight path over flat meadow simplifies to 2 points.
+    # [RU] 1. Прямой путь по ровному лугу упрощается до 2 точек
     layers = layers_factory(h=10, w=12)
     g = build_graph(layers, base_cost_config, mode="esa")
     ec = g["edge_cost"]
@@ -223,7 +252,10 @@ def test_smooth_route_simplifies_straight_line_and_blocks_cliff_and_zherep_short
     assert len(sm_r) == 2
     assert sm_cost == pytest.approx(raw_cost, rel=1e-5)
 
-    # 2. Обход обрыва: при большом epsilon DP пытается спрямить через обрыв, но supercover откатывает сегмент!
+    # 2. Cliff detour: with large epsilon DP tries to cut across the cliff,
+    # but supercover reverts the segment.
+    # [RU] 2. Обход обрыва: при большом epsilon DP пытается спрямить через обрыв,
+    # [RU] но supercover откатывает сегмент!
     layers_cliff = layers_factory(h=10, w=12)
     layers_cliff["cliff"][5, 5] = True
     g_c = build_graph(layers_cliff, base_cost_config, mode="esa")
@@ -237,7 +269,10 @@ def test_smooth_route_simplifies_straight_line_and_blocks_cliff_and_zherep_short
             assert not g_c["impassable"][cr, cc]
     assert sm_cost_c <= raw_c * 1.02 + 1e-6
 
-    # 3. Обход жерепа: при большом epsilon DP пытается срезать через жереп (w=15), бюджет 2% отклоняет хорду!
+    # 3. Dwarf pine (zherep) detour: with large epsilon DP tries to cut across zherep (w=15),
+    # and the 2% cost budget rejects the chord.
+    # [RU] 3. Обход жерепа: при большом epsilon DP пытается срезать через жереп (w=15),
+    # [RU] бюджет 2% отклоняет хорду!
     layers_zh = layers_factory(h=10, w=12)
     layers_zh["p_zherep"][5, 5] = 1.0
     g_z = build_graph(layers_zh, base_cost_config, mode="ml")
@@ -252,7 +287,10 @@ def test_smooth_route_simplifies_straight_line_and_blocks_cliff_and_zherep_short
 def test_regression_b4_smooth_route_uses_entropic_cost_when_theta_positive(
     layers_factory, base_cost_config
 ) -> None:
-    """Регрессия B4: при theta_per_hour > 0 сглаженная стоимость остаётся энтропийной (c_theta >= c_0)."""
+    """Regression B4: with theta_per_hour > 0, smoothed cost remains entropic (c_theta >= c_0).
+
+    [RU] Регрессия B4: при theta_per_hour > 0 сглаженная стоимость остаётся энтропийной (c_theta >= c_0).
+    """
     layers = layers_factory(h=8, w=10, default_esa_class=30, p_zherep_val=0.35)
     g0 = build_graph(layers, base_cost_config, mode="ml", theta_per_hour=0.0)
     g5 = build_graph(layers, base_cost_config, mode="ml", theta_per_hour=5.0)
@@ -277,13 +315,15 @@ def test_segment_supercover_cost_counts_water_entry_and_degenerate_chord(layers_
     decay = float(base_cost_config["tobler"]["slope_decay"])
     opt = float(base_cost_config["tobler"]["optimal_slope"])
 
-    # Вырожденная хорда (0 м) -> 0.0
+    # Degenerate chord (0 m) -> 0.0.
+    # [RU] Вырожденная хорда (0 м) -> 0.0
     c_zero = _segment_supercover_cost(
         2, 2, 2, 2, layers["dem"], g["eta"], g["impassable"], g["water_entry_penalty"], 30.0, base_v, decay, opt
     )
     assert c_zero == pytest.approx(0.0)
 
-    # Хорда через ячейку воды включает штраф water_entry_penalty
+    # Chord crossing a water cell includes water_entry_penalty.
+    # [RU] Хорда через ячейку воды включает штраф water_entry_penalty
     c_with_water = _segment_supercover_cost(
         2, 1, 2, 4, layers["dem"], g["eta"], g["impassable"], g["water_entry_penalty"], 30.0, base_v, decay, opt
     )
@@ -303,14 +343,16 @@ def test_segment_supercover_cost_counts_water_entry_and_degenerate_chord(layers_
 
 def test_compute_route_stats_ascent_descent_water_and_single_point(layers_factory) -> None:
     layers = layers_factory(h=6, w=8, dem_val=1500.0, slope_max_val=12.0)
-    # Профиль высот вдоль row=2: 1500 -> 1520 -> 1510 -> 1540 -> 1540 -> 1535
+    # Elevation profile along row=2: 1500 -> 1520 -> 1510 -> 1540 -> 1540 -> 1535.
+    # [RU] Профиль высот вдоль row=2: 1500 -> 1520 -> 1510 -> 1540 -> 1540 -> 1535
     elevs = [1500.0, 1520.0, 1510.0, 1540.0, 1540.0, 1535.0]
     for i, h_val in enumerate(elevs):
         layers["dem"][2, i] = h_val
     layers["slope_max"][2, 3] = 28.5
     layers["trail"][2, 0] = True
     layers["trail"][2, 1] = True
-    # Две подряд ячейки воды (cols 2,3) -> 1 брод, а не 2! Плюс вода на мосту (col 5) -> 0 бродов!
+    # Two consecutive water cells (cols 2, 3) -> 1 ford, not 2; plus water on a bridge (col 5) -> 0 fords.
+    # [RU] Две подряд ячейки воды (cols 2,3) -> 1 брод, а не 2! Плюс вода на мосту (col 5) -> 0 бродов!
     layers["water"][2, 2] = True
     layers["water"][2, 3] = True
     layers["water"][2, 5] = True
@@ -330,7 +372,8 @@ def test_compute_route_stats_ascent_descent_water_and_single_point(layers_factor
     assert st["max_slope_deg"] == pytest.approx(28.5)
     assert st["n_raw_points"] == 6 and st["n_smooth_points"] == 2
 
-    # Вырожденный маршрут из 1 точки — без ZeroDivisionError
+    # Degenerate 1-point route — must not raise ZeroDivisionError.
+    # [RU] Вырожденный маршрут из 1 точки — без ZeroDivisionError
     st1 = compute_route_stats(
         np.array([2], dtype=np.int32),
         np.array([0], dtype=np.int32),

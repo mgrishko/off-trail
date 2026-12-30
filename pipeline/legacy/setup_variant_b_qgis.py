@@ -1,4 +1,11 @@
-"""Добавление чистого слоя Варианта B (9 точек HN) прямо в рабочий chornohora_labeling.qgz.
+"""Add the leakage-free Variant B layer (9 HN pins) directly to the working chornohora_labeling.qgz.
+
+Does NOT modify or create polygons in train_polygons_pilot.gpkg or test_cells_blind_150.gpkg!
+Creates a backup at data/qgis/chornohora_labeling_v3_backup.qgz before overwriting (if absent).
+Does NOT read test_cells_strata_key.csv, p_zherep_pilot.tif, unc_ens_pilot.tif, or ML/S2/ESA rasters.
+
+[RU]
+Добавление чистого слоя Варианта B (9 точек HN) прямо в рабочий chornohora_labeling.qgz.
 
 Не изменяет и не создаёт полигоны в train_polygons_pilot.gpkg или test_cells_blind_150.gpkg!
 Перед перезаписью делает резервную копию data/qgis/chornohora_labeling_v3_backup.qgz (если её нет).
@@ -57,16 +64,16 @@ VARIANT_B_IDS = [
 ]
 
 SHORT_RU = {
-    "HN_meadow": "полонина",
-    "HN_spruce": "ельник",
-    "HN_scree": "осыпь",
+    "HN_meadow": "meadow",
+    "HN_spruce": "spruce",
+    "HN_scree": "scree",
 }
 
 
 def build_variant_b_gpkg() -> int:
     src_ds = ogr.Open(str(SRC_PINS_GPKG), 0)
     if src_ds is None:
-        raise RuntimeError(f"Не удалось открыть {SRC_PINS_GPKG}")
+        raise RuntimeError(f"Failed to open {SRC_PINS_GPKG}")
     src_lyr = src_ds.GetLayer(0)
 
     by_id = {}
@@ -90,7 +97,7 @@ def build_variant_b_gpkg() -> int:
 
     missing = [tid for tid in VARIANT_B_IDS if tid not in by_id]
     if missing:
-        raise RuntimeError(f"Не найдены ID в {SRC_PINS_GPKG}: {missing}")
+        raise RuntimeError(f"IDs not found in {SRC_PINS_GPKG}: {missing}")
 
     if OUT_VARIANT_B_GPKG.exists():
         OUT_VARIANT_B_GPKG.unlink()
@@ -125,11 +132,11 @@ def build_variant_b_gpkg() -> int:
         rec = by_id[tid]
         ru = SHORT_RU[rec["target_group"]]
         if rec["target_group"] == "HN_meadow":
-            label_b = f"{step}/9 {tid} {ru} {rec['elev_m']}м {rec['aspect_ns']}"
+            label_b = f"{step}/9 {tid} {ru} {rec['elev_m']}m {rec['aspect_ns']}"
         else:
-            label_b = f"{step}/9 {tid} {ru} {rec['elev_m']}м"
+            label_b = f"{step}/9 {tid} {ru} {rec['elev_m']}m"
 
-        assert rec["target_cls"] == 0, f"{tid}: ожидался target_cls=0"
+        assert rec["target_cls"] == 0, f"{tid}: expected target_cls=0"
 
         f = ogr.Feature(defn)
         f.SetField("step", step)
@@ -145,14 +152,14 @@ def build_variant_b_gpkg() -> int:
         f.SetField("hint", rec["hint"])
         f.SetGeometry(ogr.CreateGeometryFromWkb(rec["geom_wkb"]))
         out_lyr.CreateFeature(f)
-        print(f"[PIN {step}/9] {label_b:<32s} | блок #{rec['block_id']:2d} | {rec['near_peak']}")
+        print(f"[PIN {step}/9] {label_b:<32s} | block #{rec['block_id']:2d} | {rec['near_peak']}")
         f = None
 
     count = out_lyr.GetFeatureCount()
     out_ds.FlushCache()
     out_ds = None
-    assert count == 9, f"Ожидалось 9 точек, записано {count}"
-    print(f"[OK] Создан слой Варианта B: {OUT_VARIANT_B_GPKG} ({count} точек)")
+    assert count == 9, f"Expected 9 pins, wrote {count}"
+    print(f"[OK] Created Variant B layer: {OUT_VARIANT_B_GPKG} ({count} pins)")
     return count
 
 
@@ -161,17 +168,17 @@ def style_variant_b(layer: QgsVectorLayer) -> None:
         QgsRendererCategory(
             "HN_meadow",
             v4._hollow_marker("diamond", "#00e5ff", size_mm=6.0, width_mm=1.0),
-            "1–3: Полонина/черничник (meadow/blueberry)",
+            "1–3: Meadow/bilberry (meadow/blueberry)",
         ),
         QgsRendererCategory(
             "HN_spruce",
             v4._hollow_marker("square", "#76ff03", size_mm=6.0, width_mm=1.0),
-            "4–6: Верхний ельник (spruce)",
+            "4–6: Upper spruce (spruce)",
         ),
         QgsRendererCategory(
             "HN_scree",
             v4._hollow_marker("triangle", "#ffd600", size_mm=6.0, width_mm=1.0),
-            "7–9: Осыпи/камни (scree)",
+            "7–9: Scree/talus (scree)",
         ),
     ]
     layer.setRenderer(QgsCategorizedSymbolRenderer("target_group", categories))
@@ -190,13 +197,13 @@ def style_variant_b(layer: QgsVectorLayer) -> None:
 def rebuild_recent_qgz() -> None:
     if TARGET_QGZ.exists() and not BACKUP_QGZ.exists():
         shutil.copy2(TARGET_QGZ, BACKUP_QGZ)
-        print(f"[BACKUP] Сохранена копия v3: {BACKUP_QGZ}")
+        print(f"[BACKUP] Saved v3 backup: {BACKUP_QGZ}")
     elif BACKUP_QGZ.exists():
-        print(f"[BACKUP] Резервная копия уже существует: {BACKUP_QGZ}")
+        print(f"[BACKUP] Backup already exists: {BACKUP_QGZ}")
 
     crs = QgsCoordinateReferenceSystem(v4.TARGET_CRS)
     if not crs.isValid():
-        raise RuntimeError(f"Не удалось инициализировать CRS {v4.TARGET_CRS}")
+        raise RuntimeError(f"Failed to initialize CRS {v4.TARGET_CRS}")
 
     project = QgsProject.instance()
     project.clear()
@@ -256,7 +263,7 @@ def rebuild_recent_qgz() -> None:
 
         if not layer.isValid():
             err = layer.error().message() if hasattr(layer, "error") else "unknown error"
-            raise RuntimeError(f"Слой '{name}' невалиден ({provider}): {err}")
+            raise RuntimeError(f"Layer '{name}' is invalid ({provider}): {err}")
 
         if styler is not None:
             styler(layer)
@@ -271,8 +278,8 @@ def rebuild_recent_qgz() -> None:
         print(f"[LAYER] {name:<27s} | checked={str(checked):<5s} | ro={str(ro_flag):<5s} | crs={layer.crs().authid()}")
 
     if not project.write(str(TARGET_QGZ)):
-        raise RuntimeError(f"Не удалось сохранить проект QGIS в {TARGET_QGZ}: {project.error()}")
-    print(f"[OK] Обновлён {TARGET_QGZ} | слоёв={len(layer_specs)} | selectionColor alpha={project.selectionColor().alpha()}")
+        raise RuntimeError(f"Failed to save QGIS project to {TARGET_QGZ}: {project.error()}")
+    print(f"[OK] Updated {TARGET_QGZ} | layers={len(layer_specs)} | selectionColor alpha={project.selectionColor().alpha()}")
 
 
 def main() -> None:

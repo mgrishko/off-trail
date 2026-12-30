@@ -1,4 +1,7 @@
-"""Ядро поиска пути Numba A* с индексированной бинарной кучей."""
+"""Numba A* pathfinding kernel with an indexed binary heap.
+
+[RU] Ядро поиска пути Numba A* с индексированной бинарной кучей.
+"""
 
 from __future__ import annotations
 
@@ -170,7 +173,8 @@ def _astar_kernel(
         empty = np.empty(0, dtype=np.int32)
         return np.inf, empty, empty, expanded
 
-    # Восстанавливаем путь от цели к старту и разворачиваем
+    # Reconstruct the path from goal back to start and reverse it.
+    # [RU] Восстанавливаем путь от цели к старту и разворачиваем.
     rev = np.empty(n_nodes, dtype=np.int32)
     length = 0
     cur = goal_id
@@ -202,7 +206,10 @@ def astar_search(
     eta_min: float = 1.0,
     max_speed_ms: float = (6.0 / 3.6) * (1.0 + 1e-6),
 ) -> tuple[float, np.ndarray, np.ndarray, int]:
-    """Найти оптимальный путь на 8-связном графе с помощью Numba A*."""
+    """Find the optimal path on an 8-connected directed graph using Numba A*.
+
+    [RU] Найти оптимальный путь на 8-связном графе с помощью Numba A*.
+    """
     cost_s, rows, cols, expanded = _astar_kernel(
         edge_cost,
         int(start_r),

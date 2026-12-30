@@ -1,4 +1,7 @@
-"""Типизированные доменные контракты и валидация конфигурации ядра маршрутизации."""
+"""Typed domain contracts and configuration validation for the routing core.
+
+[RU] Типизированные доменные контракты и валидация конфигурации ядра маршрутизации.
+"""
 
 from __future__ import annotations
 
@@ -75,7 +78,10 @@ _NO_NAN_FIELDS: tuple[str, ...] = (
 
 
 class RoutingMode(StrEnum):
-    """Режимы расчёта поверхности сопротивления."""
+    """Traversal resistance surface computation modes.
+
+    [RU] Режимы расчёта поверхности сопротивления.
+    """
 
     TOBLER = "tobler"
     ESA = "esa"
@@ -83,7 +89,10 @@ class RoutingMode(StrEnum):
 
 
 def parse_routing_mode(mode: str | RoutingMode) -> RoutingMode:
-    """Проверить и привести строковый режим маршрутизации к RoutingMode."""
+    """Validate and coerce a routing mode string into a RoutingMode enum.
+
+    [RU] Проверить и привести строковый режим маршрутизации к RoutingMode.
+    """
     if isinstance(mode, RoutingMode):
         return mode
     try:
@@ -93,7 +102,10 @@ def parse_routing_mode(mode: str | RoutingMode) -> RoutingMode:
 
 
 class SegmentKind(StrEnum):
-    """Категория ребра маршрута для визуализации и предупреждений UI."""
+    """Route edge risk category for map visualization and UI warnings.
+
+    [RU] Категория ребра маршрута для визуализации и предупреждений UI.
+    """
 
     TRAIL = "trail"
     ZHEREP = "zherep"
@@ -162,7 +174,10 @@ class WarningsConfig(_FrozenConfig):
 
 
 class CostConfig(_FrozenConfig):
-    """Валидируемая неизменяемая схема config/cost_config.yaml."""
+    """Validated immutable schema for config/cost_config.yaml.
+
+    [RU] Валидируемая неизменяемая схема config/cost_config.yaml.
+    """
 
     version: str = "v3"
     tobler: ToblerConfig
@@ -190,20 +205,29 @@ class CostConfig(_FrozenConfig):
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> CostConfig:
-        """Загрузить и провалидировать YAML-конфигурацию модели стоимости."""
+        """Load and validate the cost model YAML configuration.
+
+        [RU] Загрузить и провалидировать YAML-конфигурацию модели стоимости.
+        """
         with open(path, encoding="utf-8") as f:
             raw = yaml.safe_load(f)
         return cls.model_validate(raw)
 
     @classmethod
     def ensure(cls, cfg: CostConfig | Mapping[str, Any]) -> CostConfig:
-        """Вернуть CostConfig, провалидировав словарь при необходимости."""
+        """Return a CostConfig instance, validating a raw mapping if necessary.
+
+        [RU] Вернуть CostConfig, провалидировав словарь при необходимости.
+        """
         if isinstance(cfg, cls):
             return cfg
         return cls.model_validate(cfg)
 
     def to_dict(self) -> dict[str, Any]:
-        """Преобразовать конфигурацию обратно в обычный словарь."""
+        """Convert the configuration back into a plain dictionary.
+
+        [RU] Преобразовать конфигурацию обратно в обычный словарь.
+        """
         return self.model_dump()
 
     def with_overrides(
@@ -215,7 +239,11 @@ class CostConfig(_FrozenConfig):
         douglas_peucker_epsilon_m: float | None = None,
         max_cost_increase_pct: float | None = None,
     ) -> CostConfig:
-        """Создать копию конфига с точечными переопределениями (для анализа чувствительности и Парето)."""
+        """Create a config copy with targeted overrides (for sensitivity and Pareto analysis).
+
+        [RU] Создать копию конфига с точечными переопределениями
+        (для анализа чувствительности и Парето).
+        """
         updates: dict[str, Any] = {}
 
         ml_updates: dict[str, Any] = {}
@@ -246,7 +274,10 @@ class CostConfig(_FrozenConfig):
 
 @dataclass(frozen=True, slots=True)
 class RasterLayers:
-    """Типизированный 18-ключевой контейнер растровых примитивов layers_vN.npz."""
+    """Typed 18-key container for layers_vN.npz raster primitives.
+
+    [RU] Типизированный 18-ключевой контейнер растровых примитивов layers_vN.npz.
+    """
 
     dem: np.ndarray
     slope_max: np.ndarray
@@ -290,7 +321,10 @@ class RasterLayers:
         return str(self.crs)
 
     def validate(self) -> None:
-        """Проверить формы, отсутствие NaN и допустимые диапазоны слоёв."""
+        """Validate array shapes, absence of NaN values, and valid physical ranges.
+
+        [RU] Проверить формы, отсутствие NaN и допустимые диапазоны слоёв.
+        """
         if self.dem.ndim != 2:
             raise ValueError(f"dem must be 2D, got shape {self.dem.shape}")
         expected_shape = self.dem.shape
@@ -354,7 +388,11 @@ class RasterLayers:
         np.savez_compressed(path, **self.to_dict())
 
     def with_updates(self, *, validate: bool = True, **overrides: np.ndarray) -> RasterLayers:
-        """Вернуть копию слоёв с подменёнными массивами (например, p_zherep для офлайн-конфигурации B+)."""
+        """Return a copy of layers with replaced arrays (e.g., p_zherep for offline B+ config).
+
+        [RU] Вернуть копию слоёв с подменёнными массивами
+        (например, p_zherep для офлайн-конфигурации B+).
+        """
         unknown = sorted(set(overrides.keys()) - EXPECTED_LAYER_KEYS)
         if unknown:
             raise KeyError(f"Unknown raster layer keys: {unknown}")
@@ -362,7 +400,8 @@ class RasterLayers:
         merged.update(overrides)
         return type(self).from_dict(merged, validate=validate)
 
-    # Обратная совместимость со словарным интерфейсом
+    # Backward compatibility with dictionary-style access.
+    # [RU] Обратная совместимость со словарным интерфейсом.
     def __getitem__(self, key: str) -> np.ndarray:
         if key not in EXPECTED_LAYER_KEYS:
             raise KeyError(key)
@@ -403,7 +442,10 @@ _ENTROPIC_GRAPH_KEYS: tuple[str, ...] = ("w_esa", "apply_ml", "w_zherep")
 
 @dataclass(frozen=True, slots=True)
 class RoutingGraph:
-    """Собранный 8-связный ориентированный граф и метаданные модели стоимости."""
+    """Assembled 8-connected directed graph and cost-model metadata.
+
+    [RU] Собранный 8-связный ориентированный граф и метаданные модели стоимости.
+    """
 
     edge_cost: np.ndarray
     eta: np.ndarray
@@ -453,7 +495,10 @@ def _empty_int32() -> np.ndarray:
 
 @dataclass(frozen=True, slots=True)
 class RoutePlanResult:
-    """Типизированный результат расчёта маршрута движком RoutingEngine."""
+    """Typed route planning result returned by RoutingEngine.
+
+    [RU] Типизированный результат расчёта маршрута движком RoutingEngine.
+    """
 
     mode: RoutingMode
     theta_per_hour: float

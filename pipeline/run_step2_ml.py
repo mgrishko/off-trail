@@ -1,4 +1,20 @@
-"""Боевой CLI-скрипт Шага 2 (Пайплайн 2): ML-модели, калибровка, сборка артефактов и защита теста.
+"""Production CLI script for Step 2 (Pipeline 2): ML models, calibration, artifacts, and test protection.
+
+Modes:
+  --mode self-test                          Unit tests for statistics/calibration (no test access).
+  --mode preview --feature-set s2_only      Full Train run + v0.6 artifact build (NO test access!).
+  --mode eval-test-once --confirm-one-shot  One-shot evaluation on the sealed test set -> layers_v1.npz.
+
+Strict rules from SPEC_v3.md / .agents/rules/gis-ml-pipeline.md / experiments.md:
+  - clear_obs is excluded from ML features;
+  - Platt Scaling (sigmoid) only; Isotonic calibration and ECE are prohibited;
+  - CatBoost virtual ensembles (posterior_sampling=True, count=10) -> epistemic uncertainty (unc_ens);
+  - test_cells_blind_150.gpkg and test_cells_strata_key.csv are opened ONLY with
+    --mode eval-test-once --confirm-one-shot.
+  - layers_v0_esa.npz and layers_v0_5_pilot.npz are never overwritten.
+
+[RU]
+Боевой CLI-скрипт Шага 2 (Пайплайн 2): ML-модели, калибровка, сборка артефактов и защита теста.
 
 Режимы:
   --mode self-test                          Unit-тесты статистики/калибровки (без чтения теста).
@@ -84,7 +100,8 @@ SUBALPINE_MIN_M = 1200.0
 N_SPLITS = 5
 EPS = 1e-6
 
-# Строго по SPEC_v3.md (clear_obs исключён из признаков ML!)
+# Strictly per SPEC_v3.md (clear_obs is excluded from ML features!)
+# [RU] Строго по SPEC_v3.md (clear_obs исключён из признаков ML!)
 FABDEM_COLS = ["dem", "slope_deg", "aspect_sin", "aspect_cos", "cos_i"]
 S2_SUM_MEAN_COLS = [
     "B2_mean", "B3_mean", "B4_mean", "B8_mean", "NDVI_sum_mean",
@@ -93,16 +110,18 @@ S2_SUM_MEAN_COLS = [
 S2_STD_10M_COLS = ["B2_std", "B3_std", "B4_std", "B8_std", "NDVI_sum_std"]
 S2_AUTUMN_COLS = ["NDVI_aut_mean", "NDMI_aut_mean", "dNDVI", "dNDMI"]
 
-S2_ONLY_COLS = S2_SUM_MEAN_COLS + S2_STD_10M_COLS + S2_AUTUMN_COLS  # 21 признак без FABDEM
-FULL_ML_COLS = FABDEM_COLS + S2_ONLY_COLS  # 26 признаков
+# 21 features without FABDEM
+# [RU] 21 признак без FABDEM
+S2_ONLY_COLS = S2_SUM_MEAN_COLS + S2_STD_10M_COLS + S2_AUTUMN_COLS
+FULL_ML_COLS = FABDEM_COLS + S2_ONLY_COLS  # 26 features | [RU] 26 признаков
 
 ABLATION_SETS: list[tuple[str, list[str]]] = [
-    ("1. Только FABDEM", FABDEM_COLS),
-    ("2. S2 лето (mean)", S2_SUM_MEAN_COLS),
-    ("3. S2 лето (mean) + FABDEM", S2_SUM_MEAN_COLS + FABDEM_COLS),
-    ("4. + 10м std", S2_SUM_MEAN_COLS + FABDEM_COLS + S2_STD_10M_COLS),
-    ("5. + S2 осень (полный)", FULL_ML_COLS),
-    ("6. Только S2 (без FABDEM)", S2_ONLY_COLS),
+    ("1. FABDEM only", FABDEM_COLS),
+    ("2. S2 summer (mean)", S2_SUM_MEAN_COLS),
+    ("3. S2 summer (mean) + FABDEM", S2_SUM_MEAN_COLS + FABDEM_COLS),
+    ("4. + 10m std", S2_SUM_MEAN_COLS + FABDEM_COLS + S2_STD_10M_COLS),
+    ("5. + S2 autumn (full)", FULL_ML_COLS),
+    ("6. S2 only (no FABDEM)", S2_ONLY_COLS),
 ]
 
 RULE_H_MIN = (1450.0, 1500.0, 1550.0)
@@ -112,11 +131,15 @@ RULE_TAU_NDMI = (0.30, 0.35, 0.40, 0.43)
 
 
 # ---------------------------------------------------------------------------
-# Статистические и калибровочные функции (с unit-тестами в --mode self-test)
+# Statistical and calibration functions (unit-tested via --mode self-test)
+# [RU] Статистические и калибровочные функции (с unit-тестами в --mode self-test)
 # ---------------------------------------------------------------------------
 
 def apply_saerens_prior_shift(probs: np.ndarray, pi_train: float, pi_real: float) -> np.ndarray:
-    """Аналитическая поправка логита на сдвиг априорной вероятности (Saerens et al., 2002)."""
+    """Apply analytical logit prior-shift correction (Saerens et al., 2002).
+
+    [RU] Аналитическая поправка логита на сдвиг априорной вероятности (Saerens et al., 2002).
+    """
     p = np.clip(np.asarray(probs, dtype=np.float64), EPS, 1.0 - EPS)
     pi_tr = float(np.clip(pi_train, EPS, 1.0 - EPS))
     pi_rl = float(np.clip(pi_real, EPS, 1.0 - EPS))
@@ -125,7 +148,10 @@ def apply_saerens_prior_shift(probs: np.ndarray, pi_train: float, pi_real: float
 
 
 def wilson_ci(k: int, n: int, z: float = 1.959963984540054) -> tuple[float, float]:
-    """95% доверительный интервал Уилсона для биномиальной доли k/n."""
+    """Compute the 95% Wilson confidence interval for binomial proportion k/n.
+
+    [RU] 95% доверительный интервал Уилсона для биномиальной доли k/n.
+    """
     if n <= 0:
         return (0.0, 0.0)
     p = k / n
@@ -140,7 +166,12 @@ def olofsson_prevalence(
     strata: np.ndarray,
     stratum_weights: dict[str, float],
 ) -> tuple[float, float]:
-    """Оценка реальной доли класса 1 (pi_real) и SE по стратифицированным весам Olofsson et al. (2014).
+    """Estimate true class-1 prevalence (pi_real) and SE using Olofsson et al. (2014) stratified weights.
+
+    Weights are renormalized over the strata actually present (relevant when n < 150).
+
+    [RU]
+    Оценка реальной доли класса 1 (pi_real) и SE по стратифицированным весам Olofsson et al. (2014).
 
     Веса перенормируются по фактически представленным стратам (актуально при n < 150).
     """
@@ -167,7 +198,10 @@ def olofsson_prevalence(
 
 
 def mcnemar_exact_p(y_true: np.ndarray, pred_a: np.ndarray, pred_b: np.ndarray) -> dict[str, float | int]:
-    """Точный тест Макнемара по несогласным парам ошибок (b = A прав / B ошибся, c = A ошибся / B прав)."""
+    """Compute exact McNemar test on discordant pairs (b: A right / B wrong, c: A wrong / B right).
+
+    [RU] Точный тест Макнемара по несогласным парам ошибок (b = A прав / B ошибся, c = A ошибся / B прав).
+    """
     yt = np.asarray(y_true, dtype=int)
     a_ok = np.asarray(pred_a, dtype=int) == yt
     b_ok = np.asarray(pred_b, dtype=int) == yt
@@ -187,7 +221,10 @@ def block_bootstrap_metrics(
     seed: int = SEED,
     threshold: float = 0.5,
 ) -> dict[str, list[float]]:
-    """Блочный бутстреп 95% CI (2.5%, 97.5%) для PR-AUC, ROC-AUC и F2."""
+    """Compute block-bootstrap 95% CI (2.5%, 97.5%) for PR-AUC, ROC-AUC, and F2.
+
+    [RU] Блочный бутстреп 95% CI (2.5%, 97.5%) для PR-AUC, ROC-AUC и F2.
+    """
     yt = np.asarray(y_true, dtype=int)
     pr = np.asarray(probs, dtype=np.float64)
     bl = np.asarray(blocks)
@@ -216,7 +253,10 @@ def block_bootstrap_metrics(
 
 
 def run_self_test() -> None:
-    """Юнит-тесты без чтения реального теста."""
+    """Run unit tests without accessing the sealed test set.
+
+    [RU] Юнит-тесты без чтения реального теста.
+    """
     p = np.array([0.1, 0.3, 0.5, 0.7, 0.9], dtype=np.float64)
     assert np.allclose(p, apply_saerens_prior_shift(p, 0.3, 0.3), atol=1e-12)
     p_dn = apply_saerens_prior_shift(p, 0.3, 0.1)
@@ -250,7 +290,8 @@ def run_self_test() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Загрузка данных и обучение моделей
+# Data loading and model training
+# [RU] Загрузка данных и обучение моделей
 # ---------------------------------------------------------------------------
 
 def sha256_file(path: Path) -> str:
@@ -533,7 +574,10 @@ def save_geotiff(path: Path, arr: np.ndarray, base_profile: dict) -> None:
 
 
 def verify_router_compatibility(ml_npz_path: Path) -> dict[str, object]:
-    """Проверка совместимости артефакта с router/cost_model.py (в обход numba в router/__init__.py)."""
+    """Verify artifact compatibility with router/cost_model.py (bypassing numba in router/__init__.py).
+
+    [RU] Проверка совместимости артефакта с router/cost_model.py (в обход numba в router/__init__.py).
+    """
     spec = importlib.util.spec_from_file_location("router_cost_model", COST_MODEL_PY)
     mod = importlib.util.module_from_spec(spec)
     assert spec and spec.loader
@@ -578,9 +622,12 @@ def verify_router_compatibility(ml_npz_path: Path) -> dict[str, object]:
 
 
 def fit_train_suite(feature_set: str) -> dict:
-    """Общий прогон обучения/CV/калибровки/ансамблей СТРОГО на train-блоках."""
+    """Run training, CV, calibration, and ensemble fitting STRICTLY on train blocks.
+
+    [RU] Общий прогон обучения/CV/калибровки/ансамблей СТРОГО на train-блоках.
+    """
     active_cols = S2_ONLY_COLS if feature_set == "s2_only" else FULL_ML_COLS
-    print(f"=== ШАГ 2 (feature_set={feature_set}, {len(active_cols)} признаков, clear_obs исключён) ===")
+    print(f"=== STEP 2 (feature_set={feature_set}, {len(active_cols)} features, clear_obs excluded) ===")
 
     polys = gpd.read_file(PILOT_GPKG)
     fids = read_fids(PILOT_GPKG)
@@ -597,16 +644,17 @@ def fit_train_suite(feature_set: str) -> dict:
     X_all = df[active_cols].to_numpy(dtype=np.float32)
 
     print(
-        f"Полигонов: загружено={len(polys)}, использовано={df['fid'].nunique()} (отсеяно: {dropped}), "
-        f"блоков={df['block_id'].nunique()} (pos={df.loc[y==1, 'block_id'].nunique()}, neg={df.loc[y==0, 'block_id'].nunique()}), "
-        f"пикс.={len(df)} (pos={int(y.sum())}, {y.mean():.1%})"
+        f"Polygons: loaded={len(polys)}, used={df['fid'].nunique()} (dropped: {dropped}), "
+        f"blocks={df['block_id'].nunique()} (pos={df.loc[y==1, 'block_id'].nunique()}, neg={df.loc[y==0, 'block_id'].nunique()}), "
+        f"px={len(df)} (pos={int(y.sum())}, {y.mean():.1%})"
     )
 
     sp_splits = make_splits(X_all, y, groups, spatial=True, n_splits=N_SPLITS)
     rnd_splits = make_splits(X_all, y, groups, spatial=False, n_splits=N_SPLITS)
 
-    # 1. Подбор CatBoost (depth in {4,6}, l2 in {3,10}) по Spatial OOF
-    print(f"\n=== 1. СЕТКА CatBoost (Spatial {len(sp_splits)}-fold GroupKFold, {feature_set}) ===")
+    # 1. Tune CatBoost (depth in {4,6}, l2 in {3,10}) using Spatial OOF
+    # [RU] 1. Подбор CatBoost (depth in {4,6}, l2 in {3,10}) по Spatial OOF
+    print(f"\n=== 1. CatBoost GRID SEARCH (Spatial {len(sp_splits)}-fold GroupKFold, {feature_set}) ===")
     cb_grid_rows = []
     best_cfg = None
     best_key = (-1.0, -1e9)
@@ -634,10 +682,11 @@ def fit_train_suite(feature_set: str) -> dict:
                 best_iters = fold_iters
     print(pd.DataFrame(cb_grid_rows).to_string(index=False))
     median_best_iter = int(np.median(best_iters))
-    print(f"Выбрано: {best_cfg}, median_best_iter={median_best_iter}")
+    print(f"Selected: {best_cfg}, median_best_iter={median_best_iter}")
 
-    # 2. Сравнение 5 моделей (Spatial vs Random CV)
-    print(f"\n=== 2. СРАВНЕНИЕ 5 МОДЕЛЕЙ (Spatial vs Random CV) ===")
+    # 2. Compare 5 models (Spatial vs Random CV)
+    # [RU] 2. Сравнение 5 моделей (Spatial vs Random CV)
+    print(f"\n=== 2. COMPARISON OF 5 MODELS (Spatial vs Random CV) ===")
     model_rows = []
     rule_fold_params = []
     esa20 = df["esa_frac_20"].to_numpy(dtype=np.float64)
@@ -702,7 +751,8 @@ def fit_train_suite(feature_set: str) -> dict:
         )
     print(pd.DataFrame(model_rows).to_string(index=False))
 
-    # 3. 6-шаговая Ablation Study (Spatial CV)
+    # 3. 6-step Ablation Study (Spatial CV)
+    # [RU] 3. 6-шаговая Ablation Study (Spatial CV)
     print("\n=== 3. ABLATION STUDY (CatBoost, Spatial GroupKFold) ===")
     ablation_rows = []
     for name, cols in ABLATION_SETS:
@@ -718,7 +768,8 @@ def fit_train_suite(feature_set: str) -> dict:
         ablation_rows.append({"step": name, "k": len(cols), **compute_metrics(y, p_oof, (p_oof >= 0.5).astype(int))})
     print(pd.DataFrame(ablation_rows).to_string(index=False))
 
-    # 4. Learning Curve (25/50/75/100% полигонов)
+    # 4. Learning Curve (25/50/75/100% of polygons)
+    # [RU] 4. Learning Curve (25/50/75/100% полигонов)
     print(f"\n=== 4. LEARNING CURVE (CatBoost, {feature_set}) ===")
     poly_meta = df.groupby("fid", as_index=False).agg(class_id=("class_id", "first"))
     pos_fids = poly_meta.loc[poly_meta["class_id"] == 1, "fid"].to_numpy()
@@ -775,8 +826,9 @@ def fit_train_suite(feature_set: str) -> dict:
         )
     print(pd.DataFrame(lc_rows).to_string(index=False))
 
-    # 5. OOF Platt Scaling (sigmoid, без ECE)
-    print("\n=== 5. КАЛИБРОВКА CatBoost (OOF Platt Scaling, без ECE) ===")
+    # 5. OOF Platt Scaling (sigmoid, no ECE)
+    # [RU] 5. OOF Platt Scaling (sigmoid, без ECE)
+    print("\n=== 5. CatBoost CALIBRATION (OOF Platt Scaling, no ECE) ===")
     p_raw = expit(best_sp_margins)
     platt = LogisticRegression(C=1e9, solver="lbfgs", max_iter=1000)
     platt.fit(best_sp_margins.reshape(-1, 1), y)
@@ -803,9 +855,10 @@ def fit_train_suite(feature_set: str) -> dict:
     rel_before = reliability_bins(y, p_raw, n_bins=5)
     rel_after = reliability_bins(y, p_cal, n_bins=5)
 
-    # 6. Финальные модели на полном train (для возможного eval-test-once и карты)
+    # 6. Fit final models on full train set (for potential eval-test-once and map inference)
+    # [RU] 6. Финальные модели на полном train (для возможного eval-test-once и карты)
     final_iters = max(median_best_iter, 200)
-    print(f"\n=== 6. ОБУЧЕНИЕ ФИНАЛЬНОЙ CatBoost (posterior_sampling=True, iterations={final_iters}) ===")
+    print(f"\n=== 6. TRAINING FINAL CatBoost (posterior_sampling=True, iterations={final_iters}) ===")
     final_cb = cb.CatBoostClassifier(
         iterations=final_iters,
         learning_rate=0.05,
@@ -820,9 +873,10 @@ def fit_train_suite(feature_set: str) -> dict:
     final_cb.fit(X_all, y, verbose=False)
     fi = final_cb.get_feature_importance()
     top_fi = sorted(zip(active_cols, fi), key=lambda x: x[1], reverse=True)[:10]
-    print("Top-10 важностей: " + ", ".join(f"{c}={v:.1f}" for c, v in top_fi))
+    print("Top-10 feature importances: " + ", ".join(f"{c}={v:.1f}" for c, v in top_fi))
 
-    # Обучаем финальные LogReg / RF / Rule-based для eval-test-once
+    # Fit final LogReg / RF / Rule-based models for eval-test-once
+    # [RU] Обучаем финальные LogReg / RF / Rule-based для eval-test-once
     final_lr = make_pipeline(
         StandardScaler(),
         LogisticRegression(C=1.0, class_weight="balanced", max_iter=1000, random_state=SEED),
@@ -874,7 +928,7 @@ def predict_subalpine_map(suite: dict, *, pi_real: float | None = None) -> tuple
     subalpine = features["dem"] >= SUBALPINE_MIN_M
     n_sub = int(subalpine.sum())
 
-    print(f"\nИнференс виртуальных ансамблей (count=10) на субальпике: {n_sub:,} пикс. ...")
+    print(f"\nVirtual ensemble inference (count=10) on subalpine belt: {n_sub:,} px ...")
     X_grid_sub = np.column_stack([features[col][subalpine] for col in active_cols]).astype(np.float32)
     ve = suite["final_cb"].virtual_ensembles_predict(
         X_grid_sub, prediction_type="VirtEnsembles", virtual_ensembles_count=10
@@ -912,11 +966,11 @@ def predict_subalpine_map(suite: dict, *, pi_real: float | None = None) -> tuple
     }
     elev_rows = []
     for lbl, lo, hi in [
-        ("1200-1400 м", 1200, 1400),
-        ("1400-1500 м", 1400, 1500),
-        ("1500-1650 м", 1500, 1650),
-        ("1650-1850 м", 1650, 1850),
-        (">=1850 м", 1850, 3000),
+        ("1200-1400 m", 1200, 1400),
+        ("1400-1500 m", 1400, 1500),
+        ("1500-1650 m", 1500, 1650),
+        ("1650-1850 m", 1650, 1850),
+        (">=1850 m", 1850, 3000),
     ]:
         m = (d_s >= lo) & (d_s < hi)
         if m.any():
@@ -951,13 +1005,13 @@ def predict_subalpine_map(suite: dict, *, pi_real: float | None = None) -> tuple
             esa_rows.append({"stratum": lbl, "px": 0, "mean_p": None, "p>=0.5": None, "p>=0.8": None, "mean_unc": None})
 
     print(
-        f"\n=== 7. SANITY CHECK СУБАЛЬПИКИ ({suite['feature_set']}) ===\n"
+        f"\n=== 7. SUBALPINE BELT SANITY CHECK ({suite['feature_set']}) ===\n"
         f"p>=0.5: {map_global['share_p_ge_05']:.1%} | p>=0.8: {map_global['share_p_ge_08']:.1%} | "
         f"mean(p)={map_global['mean_p']:.3f} | unc>=0.15: {map_global['share_unc_ge_015']:.1%}"
     )
-    print("По высотным поясам:")
+    print("By elevation belt:")
     print(pd.DataFrame(elev_rows).to_string(index=False))
-    print("По классам ESA:")
+    print("By ESA class:")
     print(pd.DataFrame(esa_rows).to_string(index=False))
     return p_zherep, unc_ens, clear_obs, {"global": map_global, "by_elevation": elev_rows, "by_esa": esa_rows}
 
@@ -1043,13 +1097,14 @@ def run_preview(feature_set: str) -> None:
     suite = fit_train_suite(feature_set)
     p_zherep, unc_ens, clear_obs, sanity = predict_subalpine_map(suite, pi_real=suite["pi_train"])
 
-    # Сравнение с v0.5 (full+FABDEM), если отчёт пилота есть
+    # Compare against v0.5 (full+FABDEM) if the pilot report exists
+    # [RU] Сравнение с v0.5 (full+FABDEM), если отчёт пилота есть
     v05_cmp = None
     if PILOT_V05_REPORT.exists():
         v05 = json.loads(PILOT_V05_REPORT.read_text(encoding="utf-8"))
         v05_elev = {r["belt"]: r for r in v05["full_map_sanity"]["by_elevation"]}
         v05_esa = {r["stratum"]: r for r in v05["full_map_sanity"]["by_esa"]}
-        print("\n=== 8. СРАВНЕНИЕ v0.6 (s2_only) vs v0.5 (full+FABDEM) ПО ПОЯСАМ ВЫСОТ ===")
+        print("\n=== 8. COMPARISON: v0.6 (s2_only) vs v0.5 (full+FABDEM) BY ELEVATION BELT ===")
         cmp_rows = []
         for r in sanity["by_elevation"]:
             old = v05_elev.get(r["belt"], {})
@@ -1137,17 +1192,17 @@ def run_preview(feature_set: str) -> None:
         "elapsed_sec": round(time.perf_counter() - t0, 1),
     }
     report_json.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"\n[OK] {npz_path} ({size_mb:.2f} МБ)")
+    print(f"\n[OK] {npz_path} ({size_mb:.2f} MB)")
     print(f"[OK] {manifest_path}")
     print(f"[OK] {report_json}")
-    print(f"[OK] Время: {report['elapsed_sec']} с | TEST НЕ ЧИТАЛСЯ!")
+    print(f"[OK] Elapsed: {report['elapsed_sec']} s | TEST NOT READ!")
 
 
 def run_eval_test_once(feature_set: str, confirm_one_shot: bool) -> None:
     if not confirm_one_shot:
         raise SystemExit(
-            "REFUSED: --mode eval-test-once вскрывает закрытый слепой тест ровно ОДИН РАЗ. "
-            "Добавь --confirm-one-shot только когда разметка окончательно заморожена."
+            "REFUSED: --mode eval-test-once unseals the blind test set EXACTLY ONCE. "
+            "Add --confirm-one-shot only when labeling is permanently frozen."
         )
     EXP1_DIR.mkdir(parents=True, exist_ok=True)
     ART_DIR.mkdir(parents=True, exist_ok=True)
@@ -1156,7 +1211,8 @@ def run_eval_test_once(feature_set: str, confirm_one_shot: bool) -> None:
     active_cols = suite["active_cols"]
     features = suite["features"]
 
-    # Вскрываем тест РОВНО ОДИН РАЗ
+    # Unseal the Gold Standard Test set EXACTLY ONCE
+    # [RU] Вскрываем тест РОВНО ОДИН РАЗ
     test_cells = gpd.read_file(TEST_GPKG)
     filled = test_cells[test_cells["zherep_hits_0_to_9"] >= 0].copy()
     key_df = pd.read_csv(TEST_KEY_CSV)
@@ -1282,11 +1338,11 @@ def run_eval_test_once(feature_set: str, confirm_one_shot: bool) -> None:
     out_json.write_text(json.dumps(exp1_report, ensure_ascii=False, indent=2), encoding="utf-8")
     save_geotiff(EXP1_DIR / "p_zherep_v1.tif", p_zherep, suite["dem_profile"])
     save_geotiff(EXP1_DIR / "unc_ens_v1.tif", unc_ens, suite["dem_profile"])
-    print(f"[OK] Однократный Эксперимент №1 завершён: {out_json}, {npz_v1}")
+    print(f"[OK] One-shot Experiment #1 complete: {out_json}, {npz_v1}")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Шаг 2 (Пайплайн 2): ML-модели, калибровка и сборка артефактов.")
+    parser = argparse.ArgumentParser(description="Step 2 (Pipeline 2): ML models, calibration, and artifact assembly.")
     parser.add_argument("--mode", choices=["preview", "eval-test-once", "self-test"], default="preview")
     parser.add_argument("--feature-set", choices=["s2_only", "full"], default="s2_only")
     parser.add_argument("--confirm-one-shot", action="store_true")

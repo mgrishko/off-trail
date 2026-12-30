@@ -1,9 +1,31 @@
-"""Сборка чистого валидационного набора летних субальпийских off-trail GPX-сегментов (SPEC_v3.md §7.2).
+"""Build a clean validation set of summer subalpine off-trail GPX segments (SPEC_v3.md §7.2).
+
+Combines:
+  1) Personal verified GPX tracks from `data/raw/gpx/*.gpx` (recorded in `personal_24_manifest.json`);
+  2) Public OpenStreetMap GPS traces from `data/raw/gpx/osm_public/*.gpx` (`fetch_osm_gpx.py`),
+     stitching track fragments by `<url>` across 5,000-point pages and the west/east tile seam.
+
+Fixed protocol criteria (no threshold tuning, SPEC_v3.md §0, §1, §7.2):
+  - OSM trail & access-road buffer: 30 m (`trails.gpkg` + `roads.gpkg`).
+  - Continuous off-trail segment length: >= 300 m.
+  - ML domain: 100% inside the Chornohora EPSG:32635 grid and subalpine belt (`h_DEM >= 1200 m`).
+  - Recency: recording year >= `--min-year` (default 2019; optional 2016).
+  - Seasonality: strictly summer/snow-free season (May-October; valid timestamps required).
+  - Pedestrian integrity: split on gap > 120 s, step > 60 m, or speed > 12.6 km/h (3.5 m/s);
+    reject sparse tracks (median step > 35 m) and GPS drift clouds (net displacement < 200 m
+    or tortuosity L/D > 4.0); out-and-back loops are split at the farthest turnaround point.
+  - Spatial deduplication of overlapping tracks.
+
+All outputs are saved strictly in `data/raw/gpx/curated/` (gitignored).
+
+[RU]
+Сборка чистого валидационного набора летних субальпийских off-trail GPX-сегментов (SPEC_v3.md §7.2).
 
 Объединяет:
   1) Личные верифицированные GPX-треки из data/raw/gpx/*.gpx (фиксируется personal_24_manifest.json);
   2) Публичные GPS-треки OpenStreetMap из data/raw/gpx/osm_public/*.gpx (fetch_osm_gpx.py),
-     со сшивкой фрагментов одного трека (по <url>) через границы 5000-точечных страниц и стык тайлов west/east.
+     со сшивкой фрагментов одного трека (по <url>) через границы 5000-точечных страниц
+     и стык тайлов west/east.
 
 Строгие зафиксированные критерии (без подгонки порогов, SPEC_v3.md §0, §1, §7.2):
   - Буфер троп и подъездных дорог OSM: 30 м (trails.gpkg + roads.gpkg).
@@ -45,14 +67,17 @@ OSM_DIR = PROJECT_ROOT / "data" / "raw" / "osm"
 PROC_DIR = PROJECT_ROOT / "data" / "processed"
 QGIS_DIR = PROJECT_ROOT / "data" / "qgis"
 
-# Зафиксированные константы протокола (SPEC_v3.md §0, §1, §7.2)
+# Fixed protocol constants (SPEC_v3.md §0, §1, §7.2)
+# [RU] Зафиксированные константы протокола (SPEC_v3.md §0, §1, §7.2)
 TRAIL_BUFFER_M = 30.0
 MIN_OFFTRAIL_SEG_M = 300.0
 SUBALPINE_MIN_M = 1200.0
 SUMMER_MONTHS = {5, 6, 7, 8, 9, 10}
 MAX_GAP_S = 120.0
 MAX_STEP_M = 60.0
-MAX_PEDESTRIAN_MPS = 3.5  # 12.6 км/ч — отсекает авто-трансферы и вело/квадро
+# 12.6 km/h — filters out vehicle transfers and bike/ATV tracks
+# [RU] 12.6 км/ч — отсекает авто-трансферы и вело/квадро
+MAX_PEDESTRIAN_MPS = 3.5
 MAX_MEDIAN_STEP_M = 35.0
 MIN_NET_DISP_M = 200.0
 MAX_TORTUOSITY = 4.0
@@ -68,7 +93,10 @@ def parse_iso(ts: str | None) -> datetime | None:
 
 
 def iter_gpx_trksegs(gpx_path: Path):
-    """Итерирует по (trk_name, trk_url, trk_type, pts) для каждого <trkseg> в GPX-файле."""
+    """Yield (trk_name, trk_url, trk_type, pts) for each <trkseg> in a GPX file.
+
+    [RU] Итерирует по (trk_name, trk_url, trk_type, pts) для каждого <trkseg> в GPX-файле.
+    """
     try:
         root = ET.parse(gpx_path).getroot()
     except ET.ParseError:
@@ -106,7 +134,10 @@ def iter_gpx_trksegs(gpx_path: Path):
 def split_pedestrian_runs(
     xs: np.ndarray, ys: np.ndarray, ts: list[datetime | None]
 ) -> list[tuple[int, int]]:
-    """Разбивает последовательность точек на непрерывные пешеходные участки без пауз и авто-хвостов."""
+    """Split a point sequence into continuous pedestrian runs free of pauses and vehicle tails.
+
+    [RU] Разбивает последовательность точек на непрерывные пешеходные участки без пауз и авто-хвостов.
+    """
     n = len(xs)
     if n < 5 or any(t is None for t in ts):
         return []
@@ -154,7 +185,10 @@ def split_pedestrian_runs(
 def maybe_split_loop(
     xs: np.ndarray, ys: np.ndarray
 ) -> list[tuple[np.ndarray, np.ndarray, str]]:
-    """Если off-trail сегмент — петля туда-обратно (net < 150 м, radius >= 250 м), делит в дальней точке."""
+    """Split an out-and-back loop (net < 150 m, radius >= 250 m) at its farthest turnaround point.
+
+    [RU] Если off-trail сегмент — петля туда-обратно (net < 150 м, radius >= 250 м), делит в дальней точке.
+    """
     net = float(np.hypot(xs[-1] - xs[0], ys[-1] - ys[0]))
     if net >= 150.0:
         return [(xs, ys, "one_way")]
@@ -169,7 +203,11 @@ def maybe_split_loop(
 
 
 def is_duplicate_segment(seg_a: dict, seg_b: dict) -> bool:
-    """Проверяет, совпадает ли пространственный коридор двух сегментов (прямо или в обратном направлении)."""
+    """Check whether two segments share the same spatial corridor (forward or reversed).
+
+    [RU] Проверяет, совпадает ли пространственный коридор двух сегментов
+    (прямо или в обратном направлении).
+    """
     la: LineString = seg_a["geom"]
     lb: LineString = seg_b["geom"]
     a0, a1 = Point(la.coords[0]), Point(la.coords[-1])
@@ -188,8 +226,8 @@ def is_duplicate_segment(seg_a: dict, seg_b: dict) -> bool:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Сборка off-trail GPX-валидационного набора (SPEC_v3.md §7.2)")
-    parser.add_argument("--min-year", type=int, default=2019, help="Минимальный год трека (по умолчанию 2019)")
+    parser = argparse.ArgumentParser(description="Build off-trail GPX validation dataset (SPEC_v3.md §7.2)")
+    parser.add_argument("--min-year", type=int, default=2019, help="Minimum track recording year (default: 2019)")
     args = parser.parse_args()
     min_year = args.min_year
 
@@ -263,7 +301,8 @@ def main() -> None:
             stats["skipped_no_time"] += 1
             return
 
-        # Год и сезон определяем по медианной точке
+        # Determine recording year and season from the median trackpoint
+        # [RU] Год и сезон определяем по медианной точке
         mid_t = ts[len(ts) // 2]
         date_str = mid_t.strftime("%Y-%m-%d")
         is_summer = mid_t.month in SUMMER_MONTHS
@@ -345,7 +384,7 @@ def main() -> None:
                             mid_pt = line.interpolate(0.5, normalized=True)
                             dists = peaks.geometry.distance(mid_pt)
                             p_idx = dists.idxmin()
-                            near_peak = f"{peaks.loc[p_idx, 'name']} ({dists.loc[p_idx] / 1000:.1f} км)"
+                            near_peak = f"{peaks.loc[p_idx, 'name']} ({dists.loc[p_idx] / 1000:.1f} km)"
 
                             c_i = np.clip(np.floor((sub_xs - transform.c) / transform.a).astype(int), 0, cols - 1)
                             r_i = np.clip(np.floor((sub_ys - transform.f) / transform.e).astype(int), 0, rows - 1)
@@ -375,7 +414,8 @@ def main() -> None:
                                 file_meta["offtrail_segments"] += 1
                 i = j + 1
 
-    # 1. Личные 24 GPX-трека
+    # 1. Personal 24 GPX tracks
+    # [RU] 1. Личные 24 GPX-трека
     for p in sorted(RAW_GPX_DIR.glob("*.gpx")):
         stats["personal_files"] += 1
         file_meta = {
@@ -395,7 +435,8 @@ def main() -> None:
             evaluate_track("personal", p.name, seg_label, trk_url, trk_type, pts, file_meta=file_meta)
         personal_manifest.append(file_meta)
 
-    # 2. Публичные OSM GPX: сшиваем фрагменты одного трека по trk_url через страницы и тайлы west/east
+    # 2. Public OSM GPX: stitch track fragments by trk_url across pages and west/east tiles
+    # [RU] 2. Публичные OSM GPX: сшиваем фрагменты одного трека по trk_url через страницы и тайлы west/east
     osm_by_url: dict[str, dict] = {}
     osm_anonymous: list[tuple[str, str, str, list]] = []
     if OSM_GPX_DIR.exists():
@@ -418,7 +459,8 @@ def main() -> None:
         if len(pts_timed) < 5:
             stats["skipped_no_time"] += 1
             continue
-        # Сортируем по времени и удаляем дубликаты точек на стыке тайлов
+        # Sort by timestamp and drop duplicate points along the tile seam
+        # [RU] Сортируем по времени и удаляем дубликаты точек на стыке тайлов
         pts_timed.sort(key=lambda pt: pt[3].timestamp())
         dedup_pts = [pts_timed[0]]
         for pt in pts_timed[1:]:
@@ -429,7 +471,8 @@ def main() -> None:
     for fname, seg_label, trk_type, pts in osm_anonymous:
         evaluate_track("osm_public", fname, seg_label, "", trk_type, pts)
 
-    # Дедупликация: приоритет personal > osm_public, затем более длинный/плотный трек
+    # Deduplication: prefer personal > osm_public, then longer/denser tracks
+    # [RU] Дедупликация: приоритет personal > osm_public, затем более длинный/плотный трек
     candidates.sort(key=lambda c: (0 if c["source"] == "personal" else 1, -c["length_m"], -c["n_pts"]))
     final_segs = []
     for cand in candidates:
@@ -473,7 +516,7 @@ def main() -> None:
     }
     json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    print(f"=== ВОРОНКА ФИЛЬТРАЦИИ OFF-TRAIL GPX (min_year >= {min_year}, SPEC_v3.md §7.2) ===")
+    print(f"=== OFF-TRAIL GPX FILTERING FUNNEL (min_year >= {min_year}, SPEC_v3.md §7.2) ===")
     for k, v in stats.items():
         print(f"  {k:24s}: {v}")
 
@@ -481,12 +524,12 @@ def main() -> None:
     n_test = sum(1 for s in final_segs if s["touches_test"])
     n_pers = sum(1 for s in final_segs if s["source"] == "personal")
     n_osm = sum(1 for s in final_segs if s["source"] == "osm_public")
-    print(f"\n=== ИТОГОВЫЕ ЧИСТЫЕ ЛЕТНИЕ СУБАЛЬПИЙСКИЕ OFF-TRAIL СЕГМЕНТЫ (>= 300 м, >={min_year}): {len(final_segs)} ===")
-    print(f"  Суммарно: {total_km:.2f} км | personal={n_pers}, osm_public={n_osm} | пересекают test-блоки: {n_test}/{len(final_segs)}")
+    print(f"\n=== FINAL CLEAN SUMMER SUBALPINE OFF-TRAIL SEGMENTS (>= 300 m, >={min_year}): {len(final_segs)} ===")
+    print(f"  Total: {total_km:.2f} km | personal={n_pers}, osm_public={n_osm} | intersect test blocks: {n_test}/{len(final_segs)}")
     for s in final_segs:
         print(
-            f"  {s['seg_id']} | {s['source']:10s} | {s['date']} | {s['length_m']:6.0f} м (net {s['net_disp_m']:5.0f} м, {s['leg_kind']:9s}) | "
-            f"{s['ele_min_m']:.0f}..{s['ele_max_m']:.0f} м | test={str(s['touches_test']):5s} | {s['near_peak']} | {s['trk_label'][:38]}"
+            f"  {s['seg_id']} | {s['source']:10s} | {s['date']} | {s['length_m']:6.0f} m (net {s['net_disp_m']:5.0f} m, {s['leg_kind']:9s}) | "
+            f"{s['ele_min_m']:.0f}..{s['ele_max_m']:.0f} m | test={str(s['touches_test']):5s} | {s['near_peak']} | {s['trk_label'][:38]}"
         )
 
 

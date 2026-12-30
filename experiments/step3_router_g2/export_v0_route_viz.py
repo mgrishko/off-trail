@@ -1,4 +1,8 @@
-"""Верификация Numba A* эталонной Дейкстрой (scipy), property-тесты и экспорт тестовых маршрутов Черногоры."""
+"""Verify Numba A* against reference SciPy Dijkstra, run property tests, and export Chornohora test routes.
+
+[RU] Верификация Numba A* эталонной Дейкстрой (scipy), property-тесты и экспорт
+тестовых маршрутов Черногоры.
+"""
 
 from __future__ import annotations
 
@@ -42,31 +46,31 @@ VIZ_OUT_PATH = Path(
 )
 
 MAIN_PEAKS = [
-    {"name": "Говерла", "ele_m": 2061, "row": 295, "col": 469},
-    {"name": "Петрос", "ele_m": 2020, "row": 245, "col": 276},
-    {"name": "Шпиці", "ele_m": 1863, "row": 429, "col": 632},
-    {"name": "Піп Іван", "ele_m": 2028, "row": 725, "col": 772},
-    {"name": "Бребенескул", "ele_m": 2038, "row": 533, "col": 660},
-    {"name": "Туркул", "ele_m": 1933, "row": 434, "col": 541},
-    {"name": "Ребра", "ele_m": 2001, "row": 481, "col": 609},
+    {"name": "Hoverla", "ele_m": 2061, "row": 295, "col": 469},
+    {"name": "Petros", "ele_m": 2020, "row": 245, "col": 276},
+    {"name": "Shpytsi", "ele_m": 1863, "row": 429, "col": 632},
+    {"name": "Pip Ivan", "ele_m": 2028, "row": 725, "col": 772},
+    {"name": "Brebeneskul", "ele_m": 2038, "row": 533, "col": 660},
+    {"name": "Turkul", "ele_m": 1933, "row": 434, "col": 541},
+    {"name": "Rebra", "ele_m": 2001, "row": 481, "col": 609},
 ]
 
 TEST_ROUTES = [
     {
         "id": "hoverla_petros",
-        "label": "Говерла → Петрос",
+        "label": "Hoverla → Petros",
         "start": (295, 469),
         "goal": (245, 276),
     },
     {
         "id": "hoverla_shpytsi",
-        "label": "Говерла → Шпиці",
+        "label": "Hoverla → Shpytsi",
         "start": (295, 469),
         "goal": (429, 632),
     },
     {
         "id": "hoverla_pip_ivan",
-        "label": "Говерла → Піп Іван",
+        "label": "Hoverla → Pip Ivan",
         "start": (295, 469),
         "goal": (725, 772),
     },
@@ -74,7 +78,10 @@ TEST_ROUTES = [
 
 
 def build_csr_graph(edge_cost: np.ndarray) -> csr_matrix:
-    """Построить разреженную матрицу переходов (float64) из edge_cost для эталонной Дейкстры."""
+    """Build a float64 CSR transition matrix from edge_cost for reference Dijkstra verification.
+
+    [RU] Построить разреженную матрицу переходов (float64) из edge_cost для эталонной Дейкстры.
+    """
     _, h, w = edge_cost.shape
     n_nodes = h * w
     rows_list = []
@@ -109,12 +116,16 @@ def check_path_properties(
     eta_min: float,
     max_speed_ms: float,
 ) -> None:
-    """Проверить инварианты маршрута: нет inf-ячеек, нет corner-cutting, допустимая эвристика."""
+    """Verify route invariants: no impassable cells, no diagonal corner-cutting, admissible heuristic.
+
+    [RU] Проверить инварианты маршрута: нет inf-ячеек, нет corner-cutting, допустимая эвристика.
+    """
     assert len(raw_rows) >= 1 and len(raw_rows) == len(raw_cols)
     assert not np.any(impassable[raw_rows, raw_cols]), "Raw path touches impassable cell!"
     assert not np.any(impassable[smooth_rows, smooth_cols]), "Smoothed path touches impassable cell!"
 
-    # Проверка запрета диагонального срезания углов на сыром пути
+    # Verify no diagonal corner-cutting on the raw path
+    # [RU] Проверка запрета диагонального срезания углов на сыром пути
     for i in range(len(raw_rows) - 1):
         dr = int(raw_rows[i + 1] - raw_rows[i])
         dc = int(raw_cols[i + 1] - raw_cols[i])
@@ -124,7 +135,8 @@ def check_path_properties(
             assert not impassable[r0 + dr, c0], "Corner cutting detected (vertical neighbor impassable)!"
             assert not impassable[r0, c0 + dc], "Corner cutting detected (horizontal neighbor impassable)!"
 
-    # Проверка supercover для каждого сглаженного сегмента
+    # Verify supercover ray-casting for every smoothed segment
+    # [RU] Проверка supercover для каждого сглаженного сегмента
     for i in range(len(smooth_rows) - 1):
         cells = supercover_ray_cells(
             int(smooth_rows[i]),
@@ -135,7 +147,8 @@ def check_path_properties(
         for cr, cc, _ in cells:
             assert not impassable[cr, cc], f"Smoothed supercover segment hits impassable cell ({cr}, {cc})!"
 
-    # Допустимость h(start) <= C*
+    # Admissibility check: h(start) <= C*
+    # [RU] Допустимость h(start) <= C*
     h0 = (
         math.hypot(
             float(raw_rows[0] - raw_rows[-1]),
@@ -152,7 +165,10 @@ def check_path_properties(
 
 
 def sample_profile(dists: np.ndarray, elevs: np.ndarray, on_trail: np.ndarray, target_n: int = 80) -> list[dict]:
-    """Равномерно проредить профиль высот до ~target_n точек для компактного UI."""
+    """Uniformly downsample the elevation profile to ~target_n points for compact UI rendering.
+
+    [RU] Равномерно проредить профиль высот до ~target_n точек для компактного UI.
+    """
     n = len(dists)
     if n <= target_n:
         idx = np.arange(n)
@@ -169,7 +185,10 @@ def sample_profile(dists: np.ndarray, elevs: np.ndarray, on_trail: np.ndarray, t
 
 
 def sample_polyline(rows: np.ndarray, cols: np.ndarray, trail_or_road: np.ndarray, max_pts: int = 240) -> list[list[int]]:
-    """Вернуть прореженную полилинию [row, col, on_trail] с сохранением всех ключевых изгибов."""
+    """Return a downsampled [row, col, on_trail] polyline preserving key route turns.
+
+    [RU] Вернуть прореженную полилинию [row, col, on_trail] с сохранением всех ключевых изгибов.
+    """
     n = len(rows)
     if n <= max_pts:
         idx = np.arange(n)
@@ -201,22 +220,24 @@ def main() -> None:
     main_comp = int(np.argmax(counts))
     main_cells = np.argwhere(comp_id == main_comp)
 
-    print(f"Граф (8 x {h} x {w}) собран за {t_graph_ms:.1f} мс; основная 4-связная компонента #{main_comp}: {len(main_cells)} узлов")
+    print(f"Graph (8 x {h} x {w}) built in {t_graph_ms:.1f} ms; main 4-connected component #{main_comp}: {len(main_cells)} nodes")
 
-    # Прогрев JIT Numba A* перед замерами
+    # Warm up Numba A* JIT before benchmarking
+    # [RU] Прогрев JIT Numba A* перед замерами
     warm_res = astar_search(edge_cost, 295, 469, 298, 472, cell_size_m, eta_min, max_speed_ms)
     assert np.isfinite(warm_res[0])
 
-    print("Сборка CSR-графа для эталонной scipy Дейкстры...")
+    print("Building CSR graph for reference SciPy Dijkstra...")
     csr = build_csr_graph(edge_cost)
 
-    # 1. Верификация на 20 случайных парах из основной компоненты (разные расстояния)
+    # 1. Verification on 20 random pairs from the main component (various distances)
+    # [RU] 1. Верификация на 20 случайных парах из основной компоненты (разные расстояния)
     rng = np.random.default_rng(42)
     pair_indices = rng.choice(len(main_cells), size=(20, 2), replace=False)
     random_max_rel_err = 0.0
     random_times_ms = []
 
-    print("\n=== 1. ВЕРИФИКАЦИЯ НА 20 СЛУЧАЙНЫХ ПАРАХ (A* vs SciPy Dijkstra) ===")
+    print("\n=== 1. VERIFICATION ON 20 RANDOM PAIRS (A* vs SciPy Dijkstra) ===")
     for i, (idx_a, idx_b) in enumerate(pair_indices, start=1):
         sr, sc = int(main_cells[idx_a, 0]), int(main_cells[idx_a, 1])
         gr, gc = int(main_cells[idx_b, 0]), int(main_cells[idx_b, 1])
@@ -241,14 +262,15 @@ def main() -> None:
         assert rel_err <= 1e-6, f"Pair {i} mismatch: A*={cost_a}, Dijkstra={cost_d}, rel_err={rel_err}"
         euclid_km = math.hypot(sr - gr, sc - gc) * cell_size_m / 1000.0
         print(
-            f"  Пара {i:2d}: ({sr:3d},{sc:4d})->({gr:3d},{gc:4d}) | d_euclid={euclid_km:5.2f} км | "
-            f"A*={cost_a:8.2f}с | Dijkstra={cost_d:8.2f}с | rel_err={rel_err:.2e} | {dt_ms:6.1f} мс | узлов={exp_n}"
+            f"  Pair {i:2d}: ({sr:3d},{sc:4d})->({gr:3d},{gc:4d}) | d_euclid={euclid_km:5.2f} km | "
+            f"A*={cost_a:8.2f}s | Dijkstra={cost_d:8.2f}s | rel_err={rel_err:.2e} | {dt_ms:6.1f} ms | nodes={exp_n}"
         )
 
-    print(f"ИТОГО 20 пар: max_rel_err={random_max_rel_err:.2e} (порог <= 1e-6), median_ms={np.median(random_times_ms):.1f} мс")
+    print(f"SUMMARY 20 pairs: max_rel_err={random_max_rel_err:.2e} (threshold <= 1e-6), median_ms={np.median(random_times_ms):.1f} ms")
 
-    # 2. Верификация и сбор данных для 3 знаковых маршрутов Черногоры
-    print("\n=== 2. ТЕСТОВЫЕ МАРШРУТЫ ПО ВЕРШИНАМ ЧЕРНОГОРЫ ===")
+    # 2. Verification and data collection for 3 signature Chornohora routes
+    # [RU] 2. Верификация и сбор данных для 3 знаковых маршрутов Черногоры
+    print("\n=== 2. CHORNOHORA PEAK-TO-PEAK TEST ROUTES ===")
     trail_or_road = layers["trail"].astype(np.bool_) | layers["road"].astype(np.bool_)
     exported_routes = []
     peak_max_rel_err = 0.0
@@ -260,7 +282,8 @@ def main() -> None:
         sr, sc, s_dist = s_snap
         gr, gc, g_dist = g_snap
 
-        # Замеряем лучший/медианный тёплый прогон из 3 повторов
+        # Measure median warm-JIT runtime over 3 runs
+        # [RU] Замеряем лучший/медианный тёплый прогон из 3 повторов
         run_times = []
         for _ in range(3):
             t0 = time.perf_counter()
@@ -284,10 +307,10 @@ def main() -> None:
         stats = compute_route_stats(r_arr, c_arr, sr_sm, sc_sm, cost_a, sm_cost, layers, cell_size_m)
         time_str = format_duration_hm(stats["time_min"])
         print(
-            f"  {spec['label']:22s} | дист={stats['distance_km']:.2f} км | время={time_str} "
-            f"({stats['time_min']:.1f} мин) | +{stats['ascent_m']:.0f}м / -{stats['descent_m']:.0f}м | "
-            f"тропа={stats['trail_pct']:.1f}% | броды={stats['water_crossings']} | "
-            f"A*={astar_ms:.1f} мс | rel_err={rel_err:.2e} | узлов: {stats['n_raw_points']}->{stats['n_smooth_points']}"
+            f"  {spec['label']:22s} | dist={stats['distance_km']:.2f} km | time={time_str} "
+            f"({stats['time_min']:.1f} min) | +{stats['ascent_m']:.0f}m / -{stats['descent_m']:.0f}m | "
+            f"trail={stats['trail_pct']:.1f}% | fords={stats['water_crossings']} | "
+            f"A*={astar_ms:.1f} ms | rel_err={rel_err:.2e} | nodes: {stats['n_raw_points']}->{stats['n_smooth_points']}"
         )
 
         exported_routes.append(
@@ -313,16 +336,20 @@ def main() -> None:
             }
         )
 
-    # 3. Экспорт компактного JSON для интерактивной карты
+    # 3. Export compact JSON payload for the interactive map
+    # [RU] 3. Экспорт компактного JSON для интерактивной карты
     stride = 8
     dem = layers["dem"]
     dem_sub = np.rint(dem[::stride, ::stride]).astype(int)
 
-    # Сэмплинг масок на шаге 4 для чёткой прорисовки троп, рек/озёр и обрывов/склонов > 35°
+    # Stride-4 mask sampling for crisp rendering of trails, rivers/lakes, and cliffs/slopes > 35°
+    # [RU] Сэмплинг масок на шаге 4 для чёткой прорисовки троп, рек/озёр и обрывов/склонов > 35°
     m_stride = 4
     trail_pts = np.argwhere(trail_or_road[::m_stride, ::m_stride]) * m_stride
     water_pts = np.argwhere((layers["water"] | layers["lake"])[::m_stride, ::m_stride]) * m_stride
-    cliff_pts = np.argwhere(layers["cliff"])  # всего ~108 пикселей — оставляем все!
+    # Only ~108 pixels — keep all cliff pixels without subsampling
+    # [RU] Всего ~108 пикселей — оставляем все!
+    cliff_pts = np.argwhere(layers["cliff"])
     steep_pts = np.argwhere((impassable & ~layers["cliff"])[::6, ::6]) * 6
 
     viz_payload = {
@@ -352,7 +379,7 @@ def main() -> None:
     VIZ_OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     with open(VIZ_OUT_PATH, "w", encoding="utf-8") as f:
         json.dump(viz_payload, f, ensure_ascii=False, separators=(",", ":"))
-    print(f"\nЭкспортированы данные для карты: {VIZ_OUT_PATH} ({VIZ_OUT_PATH.stat().st_size / 1024:.1f} КБ)")
+    print(f"\nExported map visualization data: {VIZ_OUT_PATH} ({VIZ_OUT_PATH.stat().st_size / 1024:.1f} KB)")
 
 
 if __name__ == "__main__":

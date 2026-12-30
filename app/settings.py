@@ -1,4 +1,7 @@
-"""Настройки и константы FastAPI-сервиса Off-Trail Routing System (Черногора)."""
+"""Configuration settings and constants for the Chornohora Off-Trail Routing FastAPI service.
+
+[RU] Настройки и константы FastAPI-сервиса Off-Trail Routing System (Черногора).
+"""
 
 from __future__ import annotations
 
@@ -14,24 +17,28 @@ DEFAULT_COST_CONFIG_PATH = PROJECT_ROOT / "config" / "cost_config.yaml"
 DEFAULT_STATIC_DIR = PROJECT_ROOT / "static"
 
 PRESET_RC: list[dict[str, Any]] = [
-    {"id": "shpytsi_hutyn", "label": "Шпиці → Гутин Томнатик", "start": (429, 632), "goal": (523, 560)},
-    {"id": "breskul_turkul", "label": "Брескул → Туркул", "start": (337, 487), "goal": (434, 541)},
-    {"id": "hoverla_petros", "label": "Говерла → Петрос", "start": (295, 469), "goal": (245, 276)},
-    {"id": "hoverla_shpytsi", "label": "Говерла → Шпиці", "start": (295, 469), "goal": (429, 632)},
-    {"id": "hoverla_pip_ivan", "label": "Говерла → Піп Іван", "start": (295, 469), "goal": (725, 772)},
+    {"id": "shpytsi_hutyn", "label": "Shpytsi → Hutyn Tomnatyk", "start": (429, 632), "goal": (523, 560)},
+    {"id": "breskul_turkul", "label": "Breskul → Turkul", "start": (337, 487), "goal": (434, 541)},
+    {"id": "hoverla_petros", "label": "Hoverla → Petros", "start": (295, 469), "goal": (245, 276)},
+    {"id": "hoverla_shpytsi", "label": "Hoverla → Shpytsi", "start": (295, 469), "goal": (429, 632)},
+    {"id": "hoverla_pip_ivan", "label": "Hoverla → Pip Ivan", "start": (295, 469), "goal": (725, 772)},
 ]
 
 DISCLAIMER_TEXT = (
-    "Разрешение карты 30×30 м; Sentinel-2 (2024–2026, летне-осенние композиты), "
-    "FABDEM 30 м (CC BY-NC-SA 4.0), ESA WorldCover и OSM. Модель откалибрована на "
-    "летний туристический сезон (летняя межень). Не учитывает погоду, бурелом, "
-    "сезонную растительность и мелкие скальные выступы; на территории КБЗ и КНПП "
-    "действует заповедный режим. Не заменяет офлайн-карту, GPS и навыки горной навигации."
+    "Map resolution 30×30 m; Sentinel-2 (2024–2026, summer–autumn composites), "
+    "FABDEM 30 m (CC BY-NC-SA 4.0), ESA WorldCover, and OSM. Calibrated for the "
+    "summer hiking season (summer low-water conditions). Does not account for weather, "
+    "windfall, seasonal vegetation, or small rock outcrops; protected-area regulations "
+    "apply inside the Carpathian Biosphere Reserve and Carpathian National Nature Park. "
+    "Not a substitute for offline maps, GPS, and mountain navigation skills."
 )
 
 
 class AppSettings(BaseModel):
-    """Конфигурация запуска веб-сервиса (инъектируется в create_app без глобальных синглтонов)."""
+    """Web service startup configuration (injected into create_app with no global singletons).
+
+    [RU] Конфигурация запуска веб-сервиса (инъектируется в create_app без глобальных синглтонов).
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -44,7 +51,10 @@ class AppSettings(BaseModel):
 
     @classmethod
     def from_env(cls) -> AppSettings:
-        """Считать настройки из переменных окружения в момент старта приложения."""
+        """Read configuration settings from environment variables at application startup.
+
+        [RU] Считать настройки из переменных окружения в момент старта приложения.
+        """
         raw_layers = os.environ.get("LAYERS_PATH", "").strip()
         raw_cache = os.environ.get("THETA_CACHE_MAXSIZE", "").strip()
         return cls(

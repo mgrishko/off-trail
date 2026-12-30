@@ -1,12 +1,14 @@
-# Архив пилотных и одноразовых QGIS-скриптов (`pipeline/legacy/`)
+# Archive of Pilot and One-Off QGIS Scripts (`pipeline/legacy/`)
 
-В этой директории сохранены исторические скрипты Недель 1–2 и этапа разметки QGIS (`docs/SPEC_v3.md`, §8) без удаления, для воспроизводимости пилотных результатов и текста пояснительной записки:
+**English** | [Русский](README.ru.md)
 
-* `crop_map.py` — ранний прототип выгрузки слоёв OSM через `osmnx` (заменён на `pipeline/parse_osm_pbf.py`).
-* `pilot_signal_test.py` — пилотный тест на нулевой сигнал ($H_2$: FABDEM vs Sentinel-2, буферы `-15 м` / `-30 м`, диагностика `pinus_mugo vs spruce` и `alnus`).
-* `train_ml_pilot.py` — черновой ML-прогон на 40 полигонах для артефакта `layers_v0_5_pilot.npz` (заменён на `pipeline/run_step2_ml.py`).
-* `build_labeling_targets.py` — генератор 55 целевых точек и 24 приоритетных train-блоков для доразметки в QGIS.
-* `setup_qgis_project.py` — генератор проекта QGIS v3 (`chornohora_labeling.qgz`).
-* `setup_qgis_project_v4.py` — генератор проекта QGIS v4 (`chornohora_labeling_v4.qgz`).
-* `setup_qgis_kappa_round2.py` — генератор слепого проекта переразметки round 2 (`chornohora_kappa30_round2.qgz`).
-* `setup_variant_b_qgis.py` — добавление 9 точек Hard Negatives (Вариант B) в `chornohora_labeling.qgz`.
+This directory preserves historical scripts from Weeks 1–2 and the QGIS labeling phase (`docs/SPEC_v3.md`, §8) without deletion to ensure reproducibility of pilot results and the thesis text:
+
+* `crop_map.py` — early prototype for downloading OSM layers via `osmnx` (replaced by `pipeline/parse_osm_pbf.py`).
+* `pilot_signal_test.py` — null-signal pilot test ($H_2$: FABDEM vs Sentinel-2, `-15 m` / `-30 m` buffers, `pinus_mugo vs spruce` and `alnus` diagnostics).
+* `train_ml_pilot.py` — draft ML run on 40 polygons for the `layers_v0_5_pilot.npz` artifact (replaced by `pipeline/run_step2_ml.py`).
+* `build_labeling_targets.py` — generator of 55 target pins and 24 priority train blocks for additional QGIS labeling.
+* `setup_qgis_project.py` — generator for QGIS project v3 (`chornohora_labeling.qgz`).
+* `setup_qgis_project_v4.py` — generator for QGIS project v4 (`chornohora_labeling_v4.qgz`).
+* `setup_qgis_kappa_round2.py` — generator for the blind round-2 relabeling QGIS project (`chornohora_kappa30_round2.qgz`).
+* `setup_variant_b_qgis.py` — adds 9 Hard Negative points (Variant B) to `chornohora_labeling.qgz`.

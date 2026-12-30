@@ -1,4 +1,7 @@
-"""Gate G2 верификация в формате pytest (@pytest.mark.slow): 1000 пар vs SciPy Dijkstra и SLA."""
+"""Gate G2 verification in pytest (@pytest.mark.slow): 1000 pairs vs SciPy Dijkstra and SLA.
+
+[RU] Gate G2 верификация в формате pytest (@pytest.mark.slow): 1000 пар vs SciPy Dijkstra и SLA.
+"""
 
 from __future__ import annotations
 
@@ -16,7 +19,11 @@ pytestmark = [pytest.mark.slow, pytest.mark.integration]
 
 
 def test_gate_g2_1000_pairs_dijkstra_and_modes(real_layers_v06) -> None:
-    """SPEC_v3 §5.2 Gate G2: 1000 случайных пар (rel_err <= 1e-6), 4 режима, supercover и SLA p95 <= 2000 мс."""
+    """SPEC_v3 §5.2 Gate G2: 1000 random pairs (rel_err <= 1e-6), 4 modes, supercover, and p95 <= 2000 ms SLA.
+
+    [RU] SPEC_v3 §5.2 Gate G2: 1000 случайных пар (rel_err <= 1e-6), 4 режима,
+    supercover и SLA p95 <= 2000 мс.
+    """
     cfg = load_config(CFG_PATH)
     layers = real_layers_v06
     comp_id = layers["component_id"]
@@ -34,7 +41,8 @@ def test_gate_g2_1000_pairs_dijkstra_and_modes(real_layers_v06) -> None:
     eta_min = float(g_ml["eta_min"])
     max_speed_ms = float(g_ml["max_speed_ms"])
 
-    # Прогрев JIT
+    # Warm up JIT.
+    # [RU] Прогрев JIT
     warm = astar_search(e_ml, 295, 469, 298, 472, cell_size_m, eta_min, max_speed_ms)
     assert np.isfinite(warm[0])
 
@@ -70,10 +78,12 @@ def test_gate_g2_1000_pairs_dijkstra_and_modes(real_layers_v06) -> None:
                 assert sm_cost <= cost_a * 1.02 + 1e-5
             pair_idx += 1
 
-    # SLA контроль задержки на 1000 парах (SPEC_v3 §5.2: ориентир <= 500–2000 мс)
+    # Latency SLA check across 1000 pairs (SPEC_v3 §5.2 target: <= 500–2000 ms).
+    # [RU] SLA контроль задержки на 1000 парах (SPEC_v3 §5.2: ориентир <= 500–2000 мс)
     assert float(np.percentile(times_ms, 95)) <= 2000.0
 
-    # Проверка всех 4 режимов и монотонности на 20 парах
+    # Verify all 4 routing modes and cost monotonicity across 20 pairs.
+    # [RU] Проверка всех 4 режимов и монотонности на 20 парах
     p20 = rng.choice(len(main_cells), size=(20, 2), replace=False)
     costs_by_mode: dict[str, list[float]] = {}
     for label, mode, theta in (

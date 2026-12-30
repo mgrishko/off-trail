@@ -1,4 +1,7 @@
-"""Модульные и контрактные тесты GIS/OSM/GPX/QGIS-менеджера и GEE/Docker-конфигов."""
+"""Unit and contract tests for GIS/OSM/GPX/QGIS manager and GEE/Docker configs.
+
+[RU] Модульные и контрактные тесты GIS/OSM/GPX/QGIS-менеджера и GEE/Docker-конфигов.
+"""
 
 from __future__ import annotations
 
@@ -29,30 +32,35 @@ pytestmark = pytest.mark.unit
 
 
 # ---------------------------------------------------------------------------
-# FABDEM производные рельефа (prepare_step2_qgis.compute_terrain_derivatives)
+# FABDEM terrain derivatives (prepare_step2_qgis.compute_terrain_derivatives)
+# [RU] FABDEM производные рельефа (prepare_step2_qgis.compute_terrain_derivatives)
 # ---------------------------------------------------------------------------
 
 
 def test_compute_terrain_derivatives_flat_and_tilted_planes() -> None:
-    # 1. Плоский рельеф -> нулевой уклон, нет NaN
+    # 1. Flat terrain -> zero slope, no NaN values.
+    # [RU] 1. Плоский рельеф -> нулевой уклон, нет NaN
     flat = np.full((7, 7), 1500.0, dtype=np.float32)
     d_flat = prep.compute_terrain_derivatives(flat, cellsize=30.0)
     assert np.allclose(d_flat["slope_deg"], 0.0)
     assert np.allclose(d_flat["slope_max_deg"], 0.0)
     assert all(not np.isnan(arr).any() for arr in d_flat.values())
 
-    # 2. Наклон 45° вниз на восток: высота убывает на 30 м за шаг по x (dz_dx = -1.0)
+    # 2. 45° downward slope to the east: elevation drops 30 m per x-step (dz_dx = -1.0).
+    # [RU] 2. Наклон 45° вниз на восток: высота убывает на 30 м за шаг по x (dz_dx = -1.0)
     rr, cc = np.meshgrid(np.arange(7), np.arange(7), indexing="ij")
     east_down = (2000.0 - 30.0 * cc).astype(np.float32)
     d_e = prep.compute_terrain_derivatives(east_down, cellsize=30.0)
     assert d_e["slope_deg"][3, 3] == pytest.approx(45.0, abs=1e-3)
     assert d_e["slope_max_deg"][3, 3] >= d_e["slope_deg"][3, 3] - 1e-4
-    # Падение склона на восток => aspect_rad = +pi/2 => sin=+1, cos=0
+    # East-facing slope => aspect_rad = +pi/2 => sin=+1, cos=0.
+    # [RU] Падение склона на восток => aspect_rad = +pi/2 => sin=+1, cos=0
     assert d_e["aspect_sin"][3, 3] == pytest.approx(1.0, abs=1e-4)
     assert d_e["aspect_cos"][3, 3] == pytest.approx(0.0, abs=1e-4)
     assert 0.0 <= float(d_e["cos_i"][3, 3]) <= 1.0
 
-    # 3. Падение склона на север (высота растёт на юг, dz_dy = +1.0) => aspect_rad = 0 => sin=0, cos=+1
+    # 3. North-facing slope (elevation rises southward, dz_dy = +1.0) => aspect_rad = 0 => sin=0, cos=+1.
+    # [RU] 3. Падение склона на север (высота растёт на юг, dz_dy = +1.0) => aspect_rad = 0 => sin=0, cos=+1
     north_down = (1500.0 + 30.0 * rr).astype(np.float32)
     d_n = prep.compute_terrain_derivatives(north_down, cellsize=30.0)
     assert d_n["slope_deg"][3, 3] == pytest.approx(45.0, abs=1e-3)
@@ -61,7 +69,8 @@ def test_compute_terrain_derivatives_flat_and_tilted_planes() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Растеризация OSM (rasterize_osm.py)
+# OSM rasterization (rasterize_osm.py)
+# [RU] Растеризация OSM (rasterize_osm.py)
 # ---------------------------------------------------------------------------
 
 
@@ -81,22 +90,28 @@ def test_rasterize_osm_geometry_loading_prep_and_all_touched(tmp_path: Path) -> 
     with pytest.raises(FileNotFoundError):
         r_osm.load_geometries(tmp_path / "missing.gpkg", "EPSG:32635")
 
-    # Перепроецирование в EPSG:32635 + отсев Point + фильтр only_natural_water
+    # Reproject to EPSG:32635 + drop Point geometries + apply only_natural_water filter.
+    # [RU] Перепроецирование в EPSG:32635 + отсев Point + фильтр only_natural_water
     loaded = r_osm.load_geometries(gpkg, "EPSG:32635", only_natural_water=True)
     assert loaded.crs.to_string() == "EPSG:32635"
-    assert len(loaded) == 2  # LineString + Polygon с natural=water (Point и rock отброшены)
+    # LineString + Polygon with natural=water (Point and rock dropped).
+    # [RU] LineString + Polygon с natural=water (Point и rock отброшены)
+    assert len(loaded) == 2
     assert not loaded.geom_type.isin(["Point", "MultiPoint"]).any()
 
-    # prepare_linear_geometries переводит Polygon в boundary (LineString)
+    # prepare_linear_geometries converts Polygon to its boundary (LineString).
+    # [RU] prepare_linear_geometries переводит Polygon в boundary (LineString)
     lin = r_osm.prepare_linear_geometries(loaded)
     assert len(lin) == 2
     assert all(g.geom_type in ("LineString", "MultiLineString") for g in lin)
 
-    # prepare_polygon_geometries оставляет только полигон
+    # prepare_polygon_geometries keeps only polygon geometries.
+    # [RU] prepare_polygon_geometries оставляет только полигон
     polys = r_osm.prepare_polygon_geometries(loaded)
     assert len(polys) == 1 and polys[0].geom_type == "Polygon"
 
-    # GeometryCollection корректно раскрывается
+    # GeometryCollection is unpacked properly.
+    # [RU] GeometryCollection корректно раскрывается
     gc_gdf = gpd.GeoDataFrame(
         [{"geometry": GeometryCollection([Point(300010, 5345990), LineString([(300000, 5346000), (300090, 5345910)])])}],
         crs="EPSG:32635",
@@ -106,7 +121,8 @@ def test_rasterize_osm_geometry_loading_prep_and_all_touched(tmp_path: Path) -> 
     loaded_gc = r_osm.load_geometries(gc_path, "EPSG:32635")
     assert len(loaded_gc) == 1 and loaded_gc.iloc[0].geometry.geom_type == "LineString"
 
-    # rasterize_mask: пустой список -> False; all_touched=True даёт >= пикселей на диагонали
+    # rasterize_mask: empty list -> False; all_touched=True burns >= pixels along a diagonal.
+    # [RU] rasterize_mask: пустой список -> False; all_touched=True даёт >= пикселей на диагонали
     tf = from_origin(300000.0, 5346000.0, 30.0, 30.0)
     empty_m = r_osm.rasterize_mask([], (6, 6), tf)
     assert empty_m.shape == (6, 6) and empty_m.dtype == np.bool_ and not empty_m.any()
@@ -118,14 +134,19 @@ def test_rasterize_osm_geometry_loading_prep_and_all_touched(tmp_path: Path) -> 
 
 
 # ---------------------------------------------------------------------------
-# Согласованность build_layers_v0.py и router/cost_model.py (регрессия B3)
+# Parity between build_layers_v0.py and router/cost_model.py (regression B3)
+# [RU] Согласованность build_layers_v0.py и router/cost_model.py (регрессия B3)
 # ---------------------------------------------------------------------------
 
 
 def test_parity_compute_impassable_and_snap_between_pipeline_and_router(
     layers_factory, base_cost_config
 ) -> None:
-    """build_layers_v0.compute_impassable и cost_model.compute_resistance обязаны давать идентичные барьеры."""
+    """Ensure build_layers_v0.compute_impassable and cost_model.compute_resistance yield identical barriers.
+
+    [RU] build_layers_v0.compute_impassable и cost_model.compute_resistance
+    обязаны давать идентичные барьеры.
+    """
     layers = layers_factory(h=8, w=8)
     layers["cliff"][1, 1] = True
     layers["lake"][2, 2] = True
@@ -157,7 +178,8 @@ def test_parity_compute_impassable_and_snap_between_pipeline_and_router(
 
 
 # ---------------------------------------------------------------------------
-# Валидационный GPX-набор (build_gpx_validation_set.py)
+# GPX validation dataset (build_gpx_validation_set.py)
+# [RU] Валидационный GPX-набор (build_gpx_validation_set.py)
 # ---------------------------------------------------------------------------
 
 
@@ -167,7 +189,8 @@ def test_gpx_parse_iso_and_iter_trksegs(tmp_path: Path) -> None:
     assert gpx_val.parse_iso("not-a-date") is None
     assert gpx_val.parse_iso(None) is None
 
-    # GPX с namespace + одна невалидная точка (0,0) отфильтровывается
+    # Namespaced GPX + one invalid (0, 0) point gets filtered out.
+    # [RU] GPX с namespace + одна невалидная точка (0,0) отфильтровывается
     gpx_file = tmp_path / "track.gpx"
     pts_xml = "\n".join(
         f'<trkpt lat="{48.15 + i * 0.001}" lon="{24.50 + i * 0.001}"><ele>{1500 + i}</ele>'
@@ -187,7 +210,8 @@ def test_gpx_parse_iso_and_iter_trksegs(tmp_path: Path) -> None:
     assert "Chornohora" in label and url == "https://osm.org/1" and ttype == "hiking"
     assert len(pts) == 6
 
-    # Битый XML безопасно даёт пустой генератор
+    # Malformed XML safely yields an empty generator.
+    # [RU] Битый XML безопасно даёт пустой генератор
     bad = tmp_path / "broken.gpx"
     bad.write_text("<gpx><trk>", encoding="utf-8")
     assert list(gpx_val.iter_gpx_trksegs(bad)) == []
@@ -196,11 +220,15 @@ def test_gpx_parse_iso_and_iter_trksegs(tmp_path: Path) -> None:
 def test_gpx_split_pedestrian_runs_loop_split_and_dedup() -> None:
     t0 = datetime(2025, 7, 15, 8, 0, 0, tzinfo=timezone.utc)
 
-    # 1. Пешеходный участок (10 точек, 1.5 м/с) + пауза 200 с + авто-хвост (10 м/с) + второй пеший участок
+    # 1. Pedestrian segment (10 pts, 1.5 m/s) + 200 s pause + car segment (10 m/s) + second walking run.
+    # [RU] 1. Пешеходный участок (10 точек, 1.5 м/с) + пауза 200 с
+    # [RU] + авто-хвост (10 м/с) + второй пеший участок
     xs1 = np.arange(0, 100, 10, dtype=np.float64)
     ts1 = [t0 + timedelta(seconds=i * 8) for i in range(10)]
     xs_car = 100.0 + np.arange(1, 11, dtype=np.float64) * 50.0
-    ts_car = [ts1[-1] + timedelta(seconds=200 + i * 5) for i in range(10)]  # пауза > 120 с + 10 м/с
+    # Pause > 120 s + 10 m/s car speed.
+    # [RU] пауза > 120 с + 10 м/с
+    ts_car = [ts1[-1] + timedelta(seconds=200 + i * 5) for i in range(10)]
     xs2 = xs_car[-1] + np.arange(1, 11, dtype=np.float64) * 10.0
     ts2 = [ts_car[-1] + timedelta(seconds=300 + i * 8) for i in range(10)]
 
@@ -211,7 +239,8 @@ def test_gpx_split_pedestrian_runs_loop_split_and_dedup() -> None:
     assert len(runs) == 2
     assert runs[0] == (0, 9) and runs[1] == (20, 29)
 
-    # Отсутствие timestamp -> пусто
+    # Missing timestamps -> empty result.
+    # [RU] Отсутствие timestamp -> пусто
     assert gpx_val.split_pedestrian_runs(xs1, np.zeros(10), [None] * 10) == []
 
     # 2. maybe_split_loop: one_way / loop_short / loop_out + loop_back
@@ -226,7 +255,8 @@ def test_gpx_split_pedestrian_runs_loop_split_and_dedup() -> None:
     assert len(loop_parts) == 2
     assert [p[2] for p in loop_parts] == ["loop_out", "loop_back"]
 
-    # 3. is_duplicate_segment: прямое, обратное направление и непохожий трек
+    # 3. is_duplicate_segment: forward, reversed, and distant tracks.
+    # [RU] 3. is_duplicate_segment: прямое, обратное направление и непохожий трек
     seg_a = {"geom": LineString([(0, 0), (200, 0), (400, 0)]), "date": "2025-07-15"}
     seg_same = {"geom": LineString([(10, 5), (200, 5), (395, 5)]), "date": "2025-08-01"}
     seg_rev = {"geom": LineString([(400, 3), (200, 3), (0, 3)]), "date": "2025-08-02"}
@@ -238,7 +268,8 @@ def test_gpx_split_pedestrian_runs_loop_split_and_dedup() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Менеджер слепой разметки (blind_test_manager.py)
+# Blind labeling manager (blind_test_manager.py)
+# [RU] Менеджер слепой разметки (blind_test_manager.py)
 # ---------------------------------------------------------------------------
 
 
@@ -259,7 +290,8 @@ def test_blind_test_manager_snapshot_guards_and_kappa(
     monkeypatch.setattr(btm, "ROUND2_SUBGRID_GPKG", r2_sub)
     monkeypatch.setattr(btm, "KAPPA_KEY_CSV", key_csv)
 
-    # Создаём 10 размеченных ячеек (5 pos, 5 neg) и по 1 точке subgrid
+    # Create 10 labeled cells (5 pos, 5 neg) with 1 subgrid point each.
+    # [RU] Создаём 10 размеченных ячеек (5 pos, 5 neg) и по 1 точке subgrid
     cells = []
     sub_pts = []
     for i in range(10):
@@ -280,25 +312,30 @@ def test_blind_test_manager_snapshot_guards_and_kappa(
 
     # cmd_status
     btm.cmd_status()
-    assert "Всего заполнено:       10 / 10" in capsys.readouterr().out
+    assert "Total labeled:         10 / 10" in capsys.readouterr().out
 
-    # Недостаточно ячеек для n_kappa=12 -> ValueError
-    with pytest.raises(ValueError, match="нужно >= 12"):
+    # Too few cells for n_kappa=12 -> ValueError.
+    # [RU] Недостаточно ячеек для n_kappa=12 -> ValueError
+    with pytest.raises(ValueError, match="need >= 12"):
         btm.cmd_snapshot_round1(n_kappa=12)
 
-    # Успешный snapshot round1 (n_kappa=6)
+    # Successful round1 snapshot (n_kappa=6).
+    # [RU] Успешный snapshot round1 (n_kappa=6)
     btm.cmd_snapshot_round1(n_kappa=6, seed=123)
     assert r1_csv.exists() and r2_cells.exists() and key_csv.exists()
 
-    # Повторный вызов без --force -> FileExistsError
+    # Repeated call without --force -> FileExistsError.
+    # [RU] Повторный вызов без --force -> FileExistsError
     with pytest.raises(FileExistsError):
         btm.cmd_snapshot_round1(n_kappa=6)
 
-    # cmd_kappa до заполнения round2 -> ValueError
-    with pytest.raises(ValueError, match="не заполнены"):
+    # Calling cmd_kappa before round2 is labeled -> ValueError.
+    # [RU] cmd_kappa до заполнения round2 -> ValueError
+    with pytest.raises(ValueError, match="Unlabeled"):
         btm.cmd_kappa()
 
-    # Заполняем round2 идеальным совпадением с round1 -> kappa = 1.000, ПРОЙДЕН
+    # Fill round2 with an exact match to round1 -> kappa = 1.000, PASS.
+    # [RU] Заполняем round2 идеальным совпадением с round1 -> kappa = 1.000, ПРОЙДЕН
     r1 = pd.read_csv(r1_csv)
     key = pd.read_csv(key_csv)
     r2 = gpd.read_file(r2_cells)
@@ -310,21 +347,26 @@ def test_blind_test_manager_snapshot_guards_and_kappa(
 
     btm.cmd_kappa()
     out = capsys.readouterr().out
-    assert "1.000" in out and "ПРОЙДЕН" in out
+    assert "1.000" in out and "PASS" in out
 
 
 # ---------------------------------------------------------------------------
-# Контракты GEE, parse_osm_pbf и Docker Compose (P3)
+# Contracts for GEE, parse_osm_pbf, and Docker Compose (P3)
+# [RU] Контракты GEE, parse_osm_pbf и Docker Compose (P3)
 # ---------------------------------------------------------------------------
 
 
 def test_export_gee_static_spec_contract() -> None:
-    """SPEC_v3 §3 / gis-ml-pipeline.md: проверка сетки, crsTransform, MGRS 35N и запрета scale/stdDev 20м."""
+    """SPEC_v3 §3 / gis-ml-pipeline.md: check grid, crsTransform, MGRS 35N, and no scale/20m stdDev.
+
+    [RU] SPEC_v3 §3 / gis-ml-pipeline.md: проверка сетки, crsTransform, MGRS 35N и запрета scale/stdDev 20м.
+    """
     src_path = PROJECT_ROOT / "pipeline" / "export_gee.py"
     source = src_path.read_text(encoding="utf-8")
     tree = ast.parse(source)
 
-    # Проверяем константы верхнего уровня через AST (без импорта earthengine-api)
+    # Inspect top-level constants via AST (without importing earthengine-api).
+    # [RU] Проверяем константы верхнего уровня через AST (без импорта earthengine-api)
     consts: dict[str, object] = {}
     for node in tree.body:
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
@@ -342,7 +384,8 @@ def test_export_gee_static_spec_contract() -> None:
     assert 'stringStartsWith("MGRS_TILE", "35")' in source
     assert 'resample("bilinear")' in source
 
-    # Экспорт строго через crsTransform + dimensions, без scale/region
+    # Export strictly via crsTransform + dimensions, with no scale/region.
+    # [RU] Экспорт строго через crsTransform + dimensions, без scale/region
     export_calls = [
         node for node in ast.walk(tree)
         if isinstance(node, ast.Call)
@@ -363,7 +406,10 @@ def test_parse_osm_pbf_resolve_osmium_missing(monkeypatch: pytest.MonkeyPatch, t
 
 
 def test_docker_and_compose_spec_contract() -> None:
-    """SPEC_v3 §6: 1 воркер FastAPI + read-only монтирование артефактов и cost_config.yaml."""
+    """SPEC_v3 §6: single FastAPI worker + read-only mounts for artifacts and cost_config.yaml.
+
+    [RU] SPEC_v3 §6: 1 воркер FastAPI + read-only монтирование артефактов и cost_config.yaml.
+    """
     compose = yaml.safe_load((PROJECT_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
     svc = compose["services"]["offtrail-router"]
     vols = svc["volumes"]

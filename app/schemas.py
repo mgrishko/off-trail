@@ -1,4 +1,7 @@
-"""Pydantic v2 схемы запросов и ответов FastAPI-сервиса."""
+"""Pydantic v2 request and response schemas for the FastAPI service.
+
+[RU] Pydantic v2 схемы запросов и ответов FastAPI-сервиса.
+"""
 
 from __future__ import annotations
 
@@ -9,8 +12,8 @@ from pydantic import BaseModel, Field, field_validator
 
 
 class RouteRequest(BaseModel):
-    start: tuple[float, float] = Field(..., description="[lat, lon] в WGS84")
-    goal: tuple[float, float] = Field(..., description="[lat, lon] в WGS84")
+    start: tuple[float, float] = Field(..., description="[lat, lon] in WGS84")
+    goal: tuple[float, float] = Field(..., description="[lat, lon] in WGS84")
     mode: Literal["both", "ml", "esa", "tobler"] = "both"
     theta_per_hour: float = Field(0.0, ge=0.0, le=20.0)
 
@@ -34,7 +37,7 @@ class RouteRequest(BaseModel):
 
 class GpxRequest(BaseModel):
     name: str = Field("Chornohora off-trail route", max_length=120)
-    coordinates: list[list[float]] = Field(..., min_length=2, description="[[lon, lat] или [lon, lat, ele], ...]")
+    coordinates: list[list[float]] = Field(..., min_length=2, description="[[lon, lat] or [lon, lat, ele], ...]")
 
 
 class HealthResponse(BaseModel):
