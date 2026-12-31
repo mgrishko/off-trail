@@ -307,12 +307,12 @@ def test_eval_test_once_refuses_without_confirm_flag_and_never_reads_test(
 
 @pytest.mark.ml_guard
 def test_non_eval_modules_never_reference_blind_test_strata_key() -> None:
-    """AST audit: no module except prepare_step2_qgis.py and run_step2_ml.py references the test key.
+    """AST audit: no module except prepare_step2_qgis.py and dataset.py references the test key.
 
-    [RU] AST-аудит: ни один модуль, кроме prepare_step2_qgis.py и run_step2_ml.py,
+    [RU] AST-аудит: ни один модуль, кроме prepare_step2_qgis.py и dataset.py,
     не содержит ключ теста в исполняемом коде.
     """
-    allowed = {"prepare_step2_qgis.py", "run_step2_ml.py"}
+    allowed = {"prepare_step2_qgis.py", "dataset.py"}
     checked_dirs = [PROJECT_ROOT / "app", PROJECT_ROOT / "router", PROJECT_ROOT / "pipeline"]
     for d in checked_dirs:
         for py in sorted(d.rglob("*.py")):
@@ -354,3 +354,208 @@ def test_no_hardcoded_local_user_paths() -> None:
             if "/Users/mgrishko" in text:
                 offenders.append(str(py.relative_to(PROJECT_ROOT)))
     assert not offenders, f"Hardcoded local user path found in: {offenders}"
+
+
+# ---------------------------------------------------------------------------
+# Stage 3 Data Science & ML architecture tests
+# [RU] Тесты рефакторинга ML-пайплайна и исправлений Data Science аудита (Этап 3)
+# ---------------------------------------------------------------------------
+
+
+def test_polygon_balanced_weights_equalize_large_and_small_polygons() -> None:
+    """Large (30 px) and small (3 px) polygons receive identical total weight with mean(w) == 1.0."""
+    fids = np.array([10] * 30 + [20] * 3 + [30] * 12)
+    w = ml.compute_polygon_balanced_weights(fids)
+    assert len(w) == len(fids)
+    assert float(w.mean()) == pytest.approx(1.0, abs=1e-12)
+    assert float(w[fids == 10].sum()) == pytest.approx(float(w[fids == 20].sum()), rel=1e-12)
+    assert float(w[fids == 20].sum()) == pytest.approx(float(w[fids == 30].sum()), rel=1e-12)
+    assert len(ml.compute_polygon_balanced_weights(np.array([]))) == 0
+
+
+def test_platt_calibrator_target_smoothing_prevents_explosion_and_cross_fits() -> None:
+    """Platt (1999) target smoothing prevents Hauck-Donner slope explosion on separable data."""
+    z_sep = np.array([-4.0, -3.0, -2.0, -1.0, 1.0, 2.0, 3.0, 4.0], dtype=np.float64)
+    y_sep = np.array([0, 0, 0, 0, 1, 1, 1, 1], dtype=int)
+
+    cal = ml.OOFPlattCalibrator(use_target_smoothing=True).fit(z_sep, y_sep)
+    assert 0.0 < cal.a < 10.0
+    probs = cal.predict_proba(z_sep)
+    assert np.all((probs > 0.0) & (probs < 1.0)) and np.all(np.diff(probs) > 0)
+
+    # Serialization roundtrip + Saerens prior shift consistency
+    cal2 = ml.OOFPlattCalibrator.from_dict(cal.to_dict())
+    assert np.allclose(cal2.predict_proba(z_sep, pi_real=0.2), cal.predict_proba(z_sep, pi_real=0.2), atol=1e-5)
+
+    # Cross-fit OOF calibration covers every sample without NaN
+    rng = np.random.default_rng(11)
+    z_cv = np.concatenate([rng.normal(-1.5, 0.8, 30), rng.normal(1.5, 0.8, 30)])
+    y_cv = np.array([0] * 30 + [1] * 30)
+    groups = np.repeat(np.arange(10), 6)
+    splits = ml.make_splits(z_cv.reshape(-1, 1), y_cv, groups, spatial=True, n_splits=5)
+    p_oof = ml.OOFPlattCalibrator.cross_fit_oof(z_cv, y_cv, splits)
+    assert np.all(np.isfinite(p_oof)) and np.all((p_oof > 0.0) & (p_oof < 1.0))
+
+
+def test_olofsson_weighted_metrics_and_esa_proxy_excludes_proper_scoring() -> None:
+    """Olofsson design weights shift base_rate/metrics; ESA proxy omits log_loss & Brier."""
+    y = np.array([1, 1, 0, 0, 0, 0])
+    strata = np.array(["HIGH", "HIGH", "LOW", "LOW", "LOW", "LOW"])
+    w = ml.build_olofsson_sample_weights(strata, {"HIGH": 0.1, "LOW": 0.9})
+    assert float(w.mean()) == pytest.approx(1.0, abs=1e-12)
+    assert w[0] < w[2]
+
+    probs = np.array([0.85, 0.75, 0.40, 0.20, 0.15, 0.10])
+    preds = (probs >= 0.5).astype(int)
+    m_unw = ml.compute_metrics(y, probs, preds)
+    m_w = ml.compute_metrics(y, probs, preds, sample_weight=w)
+    assert m_w["base_rate"] is not None and m_unw["base_rate"] is not None
+    assert m_w["base_rate"] < m_unw["base_rate"]
+
+    m_esa = ml.compute_metrics(y, probs, preds, include_proper_scoring=False, sample_weight=w)
+    assert m_esa["pr_auc"] is not None and m_esa["roc_auc"] is not None
+    assert m_esa["log_loss"] is None and m_esa["brier"] is None
+
+
+def test_reliability_bins_bootstrap_ci_and_mixed_density_bins() -> None:
+    """Reliability bins return 95% empirical CIs and mixed-density analysis tracks hits/9 monotonically."""
+    rng = np.random.default_rng(5)
+    n = 50
+    probs = np.linspace(0.05, 0.95, n)
+    y = (rng.uniform(0.0, 1.0, size=n) < probs).astype(int)
+    blocks = np.repeat(np.arange(10), 5)
+
+    bins = ml.reliability_bins(y, probs, n_bins=5, blocks=blocks, n_boot=100, seed=5)
+    assert len(bins) == 5
+    for b in bins:
+        assert b["n"] > 0
+        ci = b["emp_rate_ci95"]
+        assert isinstance(ci, list) and len(ci) == 2 and 0.0 <= ci[0] <= ci[1] <= 1.0
+
+    hits = np.array([0, 0, 2, 4, 6, 8, 9, 9])
+    pred_p = np.array([0.05, 0.10, 0.25, 0.42, 0.65, 0.82, 0.93, 0.97])
+    dens = ml.analyze_mixed_density_bins(hits, pred_p)
+    assert len(dens["buckets"]) == 4
+    assert dens["spearman_rho"] is not None and dens["spearman_rho"] > 0.95
+
+
+def test_models_zero_eval_serving_skew_collinear_logreg_and_no_catboost_info(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CatBoost creates no catboost_info/, LogReg tunes C on collinear features, inference has 0% skew."""
+    monkeypatch.chdir(tmp_path)
+    rng = np.random.default_rng(123)
+    n = 80
+    base = rng.normal(size=(n, 3))
+    # Collinear synthetic features (mirroring Sentinel-2 bands)
+    X = np.column_stack([base, base[:, 0] * 1.01 + rng.normal(scale=1e-3, size=n), rng.normal(size=(n, 2))]).astype(
+        np.float32
+    )
+    y = (base[:, 0] + 0.8 * base[:, 1] > 0.2).astype(int)
+    groups = np.repeat(np.arange(8), 10)
+    w = ml.compute_polygon_balanced_weights(np.repeat(np.arange(16), 5))
+
+    # 1. LogReg inner-CV C tuning on collinear features
+    lr = ml.LogRegModel(seed=42).fit(X, y, groups=groups, sample_weight=w, spatial=True)
+    assert lr.best_c in (0.01, 0.1, 1.0, 10.0)
+    lr_p = lr.predict_proba(X)
+    assert lr_p.shape == (n,) and np.all((lr_p > 0.0) & (lr_p < 1.0))
+
+    # 2. CatBoost fold + final SGLD model without catboost_info/ side-effects
+    m_va, bi = ml.fit_predict_catboost_fold(
+        X[:60], y[:60], groups[:60], X[60:], depth=4, l2_leaf_reg=3.0, spatial=True, sample_weight=w[:60], fold_idx=1
+    )
+    assert m_va.shape == (20,) and bi >= 1
+
+    cb_model = ml.CatBoostZherepModel(depth=4, l2_leaf_reg=3.0, seed=42).fit_final(
+        X, y, median_best_iter=20, sample_weight=w
+    )
+    assert cb_model.iterations == 500
+    raw_m = cb_model.predict_raw_margins(X[:10])
+    ve_m = cb_model.predict_virtual_ensemble_margins(X[:10], count=10)
+    assert raw_m.shape == (10,) and ve_m.shape == (10, 10)
+    assert not (tmp_path / "catboost_info").exists()
+
+    # 3. 0% Eval-Serving Skew + illumination (shadow) sanity stratum in predict_subalpine_map
+    cal = ml.OOFPlattCalibrator().fit(cb_model.predict_raw_margins(X), y, sample_weight=w)
+    shape = (4, 5)
+    active_cols = [f"f{i}" for i in range(X.shape[1])]
+    feats: dict[str, np.ndarray] = {
+        "dem": np.full(shape, 1600.0, dtype=np.float32),
+        "clear_obs": np.full(shape, 12.0, dtype=np.float32),
+        "esa_frac_10": np.full(shape, 0.2, dtype=np.float32),
+        "esa_frac_30": np.full(shape, 0.6, dtype=np.float32),
+        "esa_frac_60": np.full(shape, 0.0, dtype=np.float32),
+        "cos_i": np.where(np.arange(20).reshape(shape) < 10, 0.55, 0.85).astype(np.float32),
+    }
+    for i, col in enumerate(active_cols):
+        feats[col] = X[:20, i].reshape(shape).astype(np.float32)
+
+    class _StubSuite:
+        feature_set = "s2_only"
+        features = feats
+        dem_profile = {"height": shape[0], "width": shape[1]}
+        final_cb = cb_model
+        calibrator = cal
+
+    _StubSuite.active_cols = active_cols  # type: ignore[attr-defined]
+    p_map, unc_map, _, sanity = ml.predict_subalpine_map(_StubSuite(), pi_real=0.25)  # type: ignore[arg-type]
+    expected_p = cal.predict_proba(cb_model.predict_raw_margins(X[:20]), pi_real=0.25).reshape(shape).astype(np.float32)
+    assert np.allclose(p_map, expected_p, atol=1e-6)
+    assert float(unc_map.min()) >= 0.0
+    assert "by_illumination" in sanity and len(sanity["by_illumination"]) == 2
+    assert sanity["by_illumination"][0]["px"] == 10 and sanity["by_illumination"][1]["px"] == 10
+
+
+@pytest.mark.ml_guard
+def test_blind_test_vault_freeze_hash_idempotent_and_tamper_proof(tmp_path: Path) -> None:
+    """BlindTestVault enforces confirm_one_shot, allows identical rerun, and blocks altered configs."""
+    from pipeline.core.paths import ProjectPaths
+
+    paths = ProjectPaths(root=tmp_path)
+    paths.qgis_dir.mkdir(parents=True)
+    paths.exp1_dir.mkdir(parents=True)
+
+    test_gpkg = paths.qgis_dir / "test_cells_blind_150.gpkg"
+    test_key = paths.qgis_dir / "test_cells_strata_key.csv"
+    blocks_gpkg = paths.spatial_blocks_gpkg
+
+    gpd.GeoDataFrame(
+        [
+            {"pt_id": 1, "zherep_hits_0_to_9": 8, "geometry": box(300000, 5345900, 300030, 5345930)},
+            {"pt_id": 2, "zherep_hits_0_to_9": 0, "geometry": box(300030, 5345900, 300060, 5345930)},
+        ],
+        crs="EPSG:32635",
+    ).to_file(test_gpkg, driver="GPKG")
+
+    pd.DataFrame(
+        [
+            {"pt_id": 1, "row": 1, "col": 1, "stratum": "S1", "stratum_weight": 0.3},
+            {"pt_id": 2, "row": 1, "col": 2, "stratum": "S2", "stratum_weight": 0.7},
+        ]
+    ).to_csv(test_key, index=False)
+
+    gpd.GeoDataFrame(
+        [{"block_id": 10, "split": "test", "r0": 0, "r1": 5, "c0": 0, "c1": 5, "geometry": box(300000, 5345800, 300150, 5346000)}],
+        crs="EPSG:32635",
+    ).to_file(blocks_gpkg, driver="GPKG")
+
+    vault = ml.BlindTestVault(paths)
+    with pytest.raises(SystemExit, match="REFUSED"):
+        vault.unseal_once(confirm_one_shot=False, feature_set="s2_only", grid_shape=(5, 5), model_config_hash="h1")
+    assert not vault.lock_path.exists()
+
+    # First authorized unseal creates the freeze lock
+    b1 = vault.unseal_once(confirm_one_shot=True, feature_set="s2_only", grid_shape=(5, 5), model_config_hash="h1")
+    assert vault.lock_path.exists()
+    assert len(b1.y_test) == 2 and b1.y_test.tolist() == [1, 0]
+
+    # Exact idempotent rerun succeeds
+    b2 = vault.unseal_once(confirm_one_shot=True, feature_set="s2_only", grid_shape=(5, 5), model_config_hash="h1")
+    assert b2.freeze_signature == b1.freeze_signature
+
+    # Altered feature_set or model_config_hash triggers DataLeakageError
+    with pytest.raises(ml.DataLeakageError, match="BLIND TEST FREEZE VIOLATION"):
+        vault.unseal_once(confirm_one_shot=True, feature_set="full", grid_shape=(5, 5), model_config_hash="h1")
+    with pytest.raises(ml.DataLeakageError, match="BLIND TEST FREEZE VIOLATION"):
+        vault.unseal_once(confirm_one_shot=True, feature_set="s2_only", grid_shape=(5, 5), model_config_hash="h2")

@@ -309,6 +309,55 @@ def main() -> None:
         miss_st = (filled["subtype_note"].isna() | (filled["subtype_note"].astype(str).str.strip() == "")).sum()
         miss_img = (filled["imagery_source"].isna() | (filled["imagery_source"].astype(str).str.strip() == "")).sum()
         print(f"  Missing subtype_note: {miss_st} | missing imagery_source: {miss_img}")
+        unfilled_ids = sorted(int(x) for x in test_cells.loc[test_cells["zherep_hits_0_to_9"] < 0, "pt_id"].tolist())
+        if unfilled_ids:
+            print(f"  Unfilled count: {len(unfilled_ids)} (first 10 pt_ids: {unfilled_ids[:10]})")
+        suspect = filled[
+            ((filled["zherep_hits_0_to_9"] >= 5) & (~filled["subtype_note"].isin(["pinus_mugo", "alnus", "mixed", ""])))
+            | ((filled["zherep_hits_0_to_9"] < 5) & (filled["subtype_note"] == "pinus_mugo"))
+        ]
+        if len(suspect):
+            print(
+                "  Suspect hits/subtype_note rows: "
+                + ", ".join(
+                    f"pt_id={int(r['pt_id'])} (hits={int(r['zherep_hits_0_to_9'])}, note={r['subtype_note']})"
+                    for _, r in suspect.iterrows()
+                )
+            )
+
+    print("\n=== 8. REVISION PART A READINESS CHECKLIST (TRAIN POLYGONS) ===")
+    usable = tr_df[tr_df["px15"] > 0].copy()
+    pm_all = usable[usable["subtype"] == "pinus_mugo"]
+    pm_low = pm_all[pm_all["h_med"] < 1500]
+    sp_all = usable[(usable["subtype"] == "spruce") & (usable["h_med"] >= 1200) & (usable["h_med"] <= 1600)]
+    sp_low = sp_all[sp_all["h_med"] < 1480]
+    sp_north = sp_all[sp_all["asp"] == "N"]
+    hi_neg = usable[(usable["cls"] == 0) & (usable["h_med"] >= 1500) & (usable["h_med"] <= 1900)]
+    hi_mead = hi_neg[hi_neg["subtype"].isin(["meadow", "blueberry"])]
+    hi_scree = hi_neg[hi_neg["subtype"] == "scree"]
+    hi_shadow = hi_neg[hi_neg["subtype"] == "shadow"]
+    alnus_all = usable[usable["cls"] == 2]
+
+    checks = [
+        ("pinus_mugo total (target 60–80)", len(pm_all), ">= 60", len(pm_all) >= 60),
+        ("pinus_mugo cold couloirs <1500 m (target 3–5)", len(pm_low), ">= 3", len(pm_low) >= 3),
+        ("spruce 1200–1600 m total (target >= 12)", len(sp_all), ">= 12", len(sp_all) >= 12),
+        ("  - spruce lower 1200–1480 m (target >= 8)", len(sp_low), ">= 8", len(sp_low) >= 8),
+        ("  - spruce north-facing asp=N (target >= 6)", len(sp_north), ">= 6", len(sp_north) >= 6),
+        (
+            f"high meadow/blueberry 1500–1900 m (N={int((hi_mead['asp']=='N').sum())}, S={int((hi_mead['asp']=='S').sum())})",
+            len(hi_mead),
+            ">= 6 (N>=3, S>=3)",
+            len(hi_mead) >= 6 and (hi_mead["asp"] == "N").sum() >= 3 and (hi_mead["asp"] == "S").sum() >= 3,
+        ),
+        ("high scree 1500–1900 m (target >= 5)", len(hi_scree), ">= 5", len(hi_scree) >= 5),
+        ("high shadow 1500–1900 m verified on Esri (target >= 3)", len(hi_shadow), ">= 3", len(hi_shadow) >= 3),
+        ("alnus (class_id=2, record decision)", len(alnus_all), "checked", True),
+        ("blind test cells filled (target 150)", len(filled), "== 150", len(filled) == 150),
+    ]
+    for label, val, goal, ok in checks:
+        tag = "PASS" if ok else "NEED"
+        print(f"  [{tag}] {label:<56s}: {val:3d}  (target {goal})")
 
 
 if __name__ == "__main__":

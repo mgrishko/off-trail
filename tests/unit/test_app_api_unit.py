@@ -386,11 +386,12 @@ def test_regression_b5_route_validation_out_of_bounds_and_invalid_inputs(make_sy
         assert client.post("/route", json={"start": [50.45, 30.52], "goal": inside, "mode": "ml"}).status_code == 400
         assert client.post("/route", json={"start": inside, "goal": [50.45, 30.52], "mode": "ml"}).status_code == 400
 
-        # Invalid mode or theta -> HTTP 422.
-        # [RU] Невалидный mode / theta -> 422
+        # Invalid mode or theta -> HTTP 422; elevated theta (e.g. 60.0 for SGLD unc scale) -> HTTP 200.
+        # [RU] Невалидный mode / theta -> 422; повышенный theta (60.0 под масштаб SGLD unc) -> 200
         assert client.post("/route", json={"start": inside, "goal": inside, "mode": "bad"}).status_code == 422
         assert client.post("/route", json={"start": inside, "goal": inside, "theta_per_hour": -1.0}).status_code == 422
-        assert client.post("/route", json={"start": inside, "goal": inside, "theta_per_hour": 25.0}).status_code == 422
+        assert client.post("/route", json={"start": inside, "goal": inside, "theta_per_hour": 105.0}).status_code == 422
+        assert client.post("/route", json={"start": inside, "goal": inside, "theta_per_hour": 60.0}).status_code == 200
 
         # Outside valid WGS84 ranges -> HTTP 422.
         # [RU] Вне WGS84 -> 422

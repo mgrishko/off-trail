@@ -15,7 +15,7 @@ class RouteRequest(BaseModel):
     start: tuple[float, float] = Field(..., description="[lat, lon] in WGS84")
     goal: tuple[float, float] = Field(..., description="[lat, lon] in WGS84")
     mode: Literal["both", "ml", "esa", "tobler"] = "both"
-    theta_per_hour: float = Field(0.0, ge=0.0, le=20.0)
+    theta_per_hour: float = Field(0.0, ge=0.0, le=100.0)
 
     @field_validator("start", "goal")
     @classmethod
