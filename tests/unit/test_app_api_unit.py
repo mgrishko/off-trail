@@ -453,3 +453,44 @@ def test_gpx_export_2d_3d_sanitization_and_validation(make_synthetic_app_client)
         assert client.post("/gpx", json={"name": "x" * 121, "coordinates": [[24.5, 48.1], [24.6, 48.2]]}).status_code == 422
         assert client.post("/gpx", json={"name": "bad_pt", "coordinates": [[24.5], [24.6, 48.2]]}).status_code == 400
         assert client.post("/gpx", json={"name": "bad_range", "coordinates": [[240.0, 48.1], [24.6, 48.2]]}).status_code == 400
+
+
+def test_basic_auth_middleware(make_synthetic_app_client, tmp_path) -> None:
+    import base64
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from app.settings import AppSettings
+
+    _, svc, _, _ = make_synthetic_app_client()
+    (tmp_path / "index.html").write_text("<h1>OK</h1>", encoding="utf-8")
+    settings = AppSettings(
+        artifacts_dir=svc.settings.artifacts_dir,
+        cost_config_path=svc.settings.cost_config_path,
+        static_dir=tmp_path,
+        basic_auth_user="hiker",
+        basic_auth_password="secret:password",
+    )
+    client = TestClient(create_app(settings=settings, service=svc))
+
+    with client:
+        # Missing credentials -> 401 with WWW-Authenticate
+        r_no_auth = client.get("/health")
+        assert r_no_auth.status_code == 401
+        assert r_no_auth.headers["www-authenticate"].startswith("Basic ")
+
+        # Wrong password -> 401
+        bad = base64.b64encode(b"hiker:wrong").decode("ascii")
+        assert client.get("/health", headers={"Authorization": f"Basic {bad}"}).status_code == 401
+
+        # Malformed base64 -> 401
+        assert client.get("/health", headers={"Authorization": "Basic !!!"}).status_code == 401
+
+        # Valid credentials (including colon in password) -> 200 with private, no-store
+        good = base64.b64encode(b"hiker:secret:password").decode("ascii")
+        r_ok = client.get("/health", headers={"Authorization": f"Basic {good}"})
+        assert r_ok.status_code == 200
+        assert r_ok.headers["cache-control"] == "private, no-store"
+
+        r_root = client.get("/", headers={"Authorization": f"Basic {good}"})
+        assert r_root.status_code == 200
+        assert "<h1>OK</h1>" in r_root.text

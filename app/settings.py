@@ -48,6 +48,12 @@ class AppSettings(BaseModel):
     static_dir: Path = DEFAULT_STATIC_DIR
     theta_cache_maxsize: int = Field(default=2, ge=0, le=16)
     snap_max_radius: int = Field(default=20, ge=1, le=100)
+    basic_auth_user: str | None = None
+    basic_auth_password: str | None = None
+
+    @property
+    def basic_auth_enabled(self) -> bool:
+        return bool(self.basic_auth_user and self.basic_auth_password)
 
     @classmethod
     def from_env(cls) -> AppSettings:
@@ -57,10 +63,14 @@ class AppSettings(BaseModel):
         """
         raw_layers = os.environ.get("LAYERS_PATH", "").strip()
         raw_cache = os.environ.get("THETA_CACHE_MAXSIZE", "").strip()
+        raw_user = os.environ.get("BASIC_AUTH_USER", "").strip()
+        raw_password = os.environ.get("BASIC_AUTH_PASSWORD", "")
         return cls(
             artifacts_dir=Path(os.environ.get("ARTIFACTS_DIR", str(DEFAULT_ARTIFACTS_DIR))),
             cost_config_path=Path(os.environ.get("COST_CONFIG_PATH", str(DEFAULT_COST_CONFIG_PATH))),
             layers_path=Path(raw_layers) if raw_layers else None,
             static_dir=DEFAULT_STATIC_DIR,
             theta_cache_maxsize=int(raw_cache) if raw_cache else 2,
+            basic_auth_user=raw_user or None,
+            basic_auth_password=raw_password or None,
         )

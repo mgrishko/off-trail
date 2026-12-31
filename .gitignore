@@ -115,3 +115,5 @@ data/processed/
 
 .env.local
 docker-compose.override.yml
+.vercel
+.env*
