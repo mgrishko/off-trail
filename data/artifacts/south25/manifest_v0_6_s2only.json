@@ -1,0 +1,88 @@
+{
+  "version": "south25-v0.6-s2only-zeroshot-preview",
+  "test_evaluated": false,
+  "n_test_cells": null,
+  "feature_set": "s2_only",
+  "n_features": 21,
+  "features": [
+    "B2_mean",
+    "B3_mean",
+    "B4_mean",
+    "B8_mean",
+    "NDVI_sum_mean",
+    "B5_mean",
+    "B6_mean",
+    "B7_mean",
+    "B8A_mean",
+    "B11_mean",
+    "B12_mean",
+    "NDMI_sum_mean",
+    "B2_std",
+    "B3_std",
+    "B4_std",
+    "B8_std",
+    "NDVI_sum_std",
+    "NDVI_aut_mean",
+    "NDMI_aut_mean",
+    "dNDVI",
+    "dNDMI"
+  ],
+  "clear_obs_in_ml": false,
+  "grid": {
+    "crs": "EPSG:32635",
+    "width": 1133,
+    "height": 1666,
+    "crsTransform": [
+      30.0,
+      0.0,
+      300000.0,
+      0.0,
+      -30.0,
+      5346000.0
+    ]
+  },
+  "sentinel2": {
+    "collection": "COPERNICUS/S2_SR_HARMONIZED + Cloud Score+",
+    "seasons": [
+      2024,
+      2025,
+      2026
+    ],
+    "ndmi_formula": "(B8 - B11) / (B8 + B11)"
+  },
+  "model": {
+    "type": "CatBoostClassifier (posterior_sampling=True, virtual_ensembles_count=10)",
+    "hyperparams": {
+      "depth": 6,
+      "l2_leaf_reg": 3.0
+    },
+    "final_learning_rate": 0.025,
+    "final_iterations": 500,
+    "polygon_balanced_weights": true,
+    "zero_eval_serving_skew": true,
+    "calibration": "OOF Platt Scaling (Platt 1999 target smoothing) + Saerens et al. (2002) prior shift",
+    "platt_a": 0.824901,
+    "platt_b": 0.19015,
+    "pi_train": 0.605263,
+    "pi_train_unweighted": 0.3136,
+    "pi_real_used": 0.605263
+  },
+  "train_summary": {
+    "n_polygons_used": 38,
+    "n_blocks": 22,
+    "n_pixels": 625,
+    "dropped_fids": [
+      17,
+      26
+    ]
+  },
+  "source_sha256": {
+    "south25_s2_30m.tif": "194a1160332ba2beab89700122ed892e9a971068ad49f164a1f13c08fe42f0ca",
+    "south25_fabdem_30m.tif": "f43ad2e05ede8c5fa49a3524315337e8398a79080e3f37f30c9afae926a194c5",
+    "south25_esa_frac_30m.tif": "d809a8cc650e835fe13735843004e2b16fe609aa9360e0238e689ba652f4dc08",
+    "osm_masks.npz": "2b70ab5e49bd1a8cb835b6646aecd50e062fcdfb4015d6b9e343b41fe2ade5d8",
+    "train_polygons_pilot.gpkg": "0e2430868e001522352a7db680e6354fd1c091d61d8fb659103e76d5417d8937"
+  },
+  "artifact_npz": "data/artifacts/south25/layers_v0_6_s2only.npz",
+  "artifact_npz_mb": 20.52
+}

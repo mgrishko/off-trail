@@ -1,0 +1,166 @@
+{
+  "status": "south25_zeroshot_preview_s2only_no_test",
+  "warning": "Gold Standard Test (test_cells_blind_150.gpkg) NOT read. Do NOT open p_zherep_v0_6.tif or *_3857.png over Chornohora while labeling remaining blind test cells.",
+  "transfer_mode": "zero_shot_from_chornohora_train_blocks",
+  "train_summary": {
+    "n_polygons_used": 38,
+    "n_blocks": 22,
+    "n_pixels": 625,
+    "pi_train": 0.605263,
+    "feature_set": "s2_only"
+  },
+  "north_vs_south": [
+    {
+      "region": "Chornohora ID (rows[:833])",
+      "subalpine_px": 318082,
+      "mean_p": 0.3449,
+      "share_p_ge_05": 0.344,
+      "share_p_ge_08": 0.2408,
+      "mean_unc": 0.0091,
+      "unc_p95": 0.0267,
+      "share_unc_ge_015": 0.0
+    },
+    {
+      "region": "Marmarosy+Chyvchyny OOD (rows[833:])",
+      "subalpine_px": 443799,
+      "mean_p": 0.3192,
+      "share_p_ge_05": 0.3132,
+      "share_p_ge_08": 0.1972,
+      "mean_unc": 0.0095,
+      "unc_p95": 0.0262,
+      "share_unc_ge_015": 0.0
+    }
+  ],
+  "north_p_zherep_diff_vs_chornohora": {
+    "median_abs_diff": 0.0,
+    "p99_abs_diff": 0.436644,
+    "max_abs_diff": 0.676797
+  },
+  "full_map_sanity": {
+    "global": {
+      "subalpine_px": 761881,
+      "share_p_ge_05": 0.3261,
+      "share_p_ge_08": 0.2154,
+      "mean_p": 0.3299,
+      "mean_unc": 0.0094,
+      "unc_p50": 0.007,
+      "unc_p95": 0.0264,
+      "unc_p99": 0.0393,
+      "unc_max": 0.0683,
+      "share_unc_ge_015": 0.0,
+      "clear_obs_min": 28.0,
+      "clear_obs_p50": 56.0
+    },
+    "by_elevation": [
+      {
+        "belt": "1200-1400 m",
+        "px": 423503,
+        "mean_p": 0.3753,
+        "p>=0.5": 0.3777,
+        "p>=0.8": 0.2509,
+        "mean_unc": 0.0105
+      },
+      {
+        "belt": "1400-1500 m",
+        "px": 151445,
+        "mean_p": 0.2468,
+        "p>=0.5": 0.2315,
+        "p>=0.8": 0.1309,
+        "mean_unc": 0.0091
+      },
+      {
+        "belt": "1500-1650 m",
+        "px": 119648,
+        "mean_p": 0.3367,
+        "p>=0.5": 0.3287,
+        "p>=0.8": 0.2311,
+        "mean_unc": 0.0082
+      },
+      {
+        "belt": "1650-1850 m",
+        "px": 57901,
+        "mean_p": 0.2541,
+        "p>=0.5": 0.2429,
+        "p>=0.8": 0.1787,
+        "mean_unc": 0.0056
+      },
+      {
+        "belt": ">=1850 m",
+        "px": 9384,
+        "mean_p": 0.0064,
+        "p>=0.5": 0.0014,
+        "p>=0.8": 0.0005,
+        "mean_unc": 0.0017
+      }
+    ],
+    "by_esa": [
+      {
+        "stratum": "ESA Tree (10) >= 0.8",
+        "px": 545476,
+        "mean_p": 0.429,
+        "p>=0.5": 0.4352,
+        "p>=0.8": 0.2945,
+        "mean_unc": 0.011
+      },
+      {
+        "stratum": "ESA Grass (30) >= 0.8",
+        "px": 171404,
+        "mean_p": 0.042,
+        "p>=0.5": 0.0205,
+        "p>=0.8": 0.006,
+        "mean_unc": 0.0037
+      },
+      {
+        "stratum": "ESA Bare/Scree (60) >= 0.5",
+        "px": 0,
+        "mean_p": null,
+        "p>=0.5": null,
+        "p>=0.8": null,
+        "mean_unc": null
+      }
+    ],
+    "by_illumination": [
+      {
+        "stratum": "Shadow / steep N-aspect (cos_i < 0.70)",
+        "px": 162695,
+        "mean_p": 0.4263,
+        "p>=0.5": 0.4254,
+        "p>=0.8": 0.2929,
+        "mean_unc": 0.0108,
+        "unc_p95": 0.0285
+      },
+      {
+        "stratum": "Sunlit / normal (cos_i >= 0.70)",
+        "px": 599186,
+        "mean_p": 0.3038,
+        "p>=0.5": 0.2991,
+        "p>=0.8": 0.1943,
+        "mean_unc": 0.009,
+        "unc_p95": 0.0257
+      }
+    ]
+  },
+  "router_compatibility": {
+    "keys": 18,
+    "shape": [
+      1666,
+      1133
+    ],
+    "nan_count": 0,
+    "p_min": 0.0,
+    "p_max": 0.999585,
+    "unc_min": 0.0,
+    "unc_max": 0.068345,
+    "finite_edges": 13580818,
+    "ml_gt_esa_edges": 5625540,
+    "ml_gt_esa_share": 0.4142
+  },
+  "artifacts": {
+    "layers_npz": "data/artifacts/south25/layers_v0_6_s2only.npz",
+    "layers_npz_mb": 20.52,
+    "manifest_json": "data/artifacts/south25/manifest_v0_6_s2only.json",
+    "p_zherep_tif": "experiments/south25_step2_preview/p_zherep_v0_6.tif",
+    "unc_ens_tif": "experiments/south25_step2_preview/unc_ens_v0_6.tif"
+  },
+  "elapsed_sec": 33.1
+}

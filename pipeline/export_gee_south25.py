@@ -179,6 +179,10 @@ def launch_exports() -> None:
 
     records: list[dict[str, str]] = []
     for name, img in exports:
+        local_tif = OUT_DIR / f"{name}.tif"
+        if local_tif.exists():
+            print(f"[SKIP] {local_tif.name} already exists locally ({local_tif.stat().st_size / (1024 * 1024):.2f} MB)")
+            continue
         task = ee.batch.Export.image.toDrive(
             image=img,
             description=name,

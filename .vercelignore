@@ -1,6 +1,6 @@
 # Local environments, VCS, caches, and editor files
-.git/
-.venv/
+.git
+.venv
 venv/
 env/
 .env
@@ -41,9 +41,9 @@ README.ru.md
 requirements-dev.txt
 
 # Raw/intermediate GIS data and unused raster versions
-data/raw/
-data/qgis/
-data/processed/
+data/raw
+data/qgis
+data/processed
 data/artifacts/layers_v0_5_pilot.npz
 data/artifacts/layers_v0_esa.npz
 data/artifacts/layers_v0_6_s2only.npz

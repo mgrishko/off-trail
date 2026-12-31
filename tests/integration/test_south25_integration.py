@@ -102,7 +102,7 @@ def test_south25_fastapi_default_app_and_cross_massif_routes(south25_layers) -> 
             assert rr.status_code == 200
             d = rr.json()
             assert d["reachable"] is True
-            assert d["ml"]["stats"]["smooth_distance_km"] > 5.0
+            assert d["ml"]["distance_km"] > 5.0
 
             if pid == "stih_farcau":
                 smooth = next(f for f in d["ml"]["geojson"]["features"] if f["properties"]["kind"] == "route_smooth")
