@@ -160,6 +160,10 @@ const I18N = {
     modeMl: "ML Only",
     modeEsa: "ESA Only",
     modeTobler: "Tobler",
+    tipModeBoth: "Compare baseline ESA route (without ML dwarf pine) against full ML dwarf pine model.",
+    tipModeMl: "Full model: relief, barriers (cliffs, lakes, >35°), trails, ESA land cover, and ML dwarf pine probability.",
+    tipModeEsa: "Without ML dwarf pine: relief, barriers (cliffs, lakes, >35°), trails, and baseline ESA land cover (forest, shrubs, scree, rivers, wetlands).",
+    tipModeTobler: "Relief only (Tobler) + hard barriers (cliffs, lakes, >35°) and stream fords; ignores all land cover and trail weights.",
     mapHintHtml: "Click the map to place <b>A</b> and <b>B</b> (markers are draggable).",
     resetPts: "Reset points",
     cardPresets: "2. Quick Routes (Presets)",
@@ -236,6 +240,10 @@ const I18N = {
     modeMl: "Только ML",
     modeEsa: "Только ESA",
     modeTobler: "Тоблер",
+    tipModeBoth: "Сравнение маршрута без ML-жерепа (ESA) и полной ML-модели плотного жерепа.",
+    tipModeMl: "Полная модель: рельеф, барьеры (обрывы, озёра, >35°), тропы, покров ESA и ML-вероятность жерепа.",
+    tipModeEsa: "Без ML-жерепа: рельеф, барьеры (обрывы, озёра, >35°), тропы и базовый покров ESA (лес, кустарники, осыпи, реки, болота).",
+    tipModeTobler: "Только рельеф (Тоблер) + жёсткие барьеры (обрывы, озёра, >35°) и броды; игнорирует весь покров и приоритет троп.",
     mapHintHtml: "Клик по карте ставит <b>A</b> и <b>B</b> (маркеры можно таскать).",
     resetPts: "Сбросить точки",
     cardPresets: "2. Быстрые маршруты (пресеты)",
@@ -434,10 +442,18 @@ function applyLanguage(lang, persist = true) {
   }
   document.getElementById("blind-badge").textContent = d.blindBadge;
   document.getElementById("card-mode-title").textContent = d.cardMode;
-  document.getElementById("btn-mode-both").textContent = d.modeBoth;
-  document.getElementById("btn-mode-ml").textContent = d.modeMl;
-  document.getElementById("btn-mode-esa").textContent = d.modeEsa;
-  document.getElementById("btn-mode-tobler").textContent = d.modeTobler;
+  const btnBoth = document.getElementById("btn-mode-both");
+  const btnMl = document.getElementById("btn-mode-ml");
+  const btnEsa = document.getElementById("btn-mode-esa");
+  const btnTobler = document.getElementById("btn-mode-tobler");
+  btnBoth.textContent = d.modeBoth;
+  btnBoth.title = d.tipModeBoth;
+  btnMl.textContent = d.modeMl;
+  btnMl.title = d.tipModeMl;
+  btnEsa.textContent = d.modeEsa;
+  btnEsa.title = d.tipModeEsa;
+  btnTobler.textContent = d.modeTobler;
+  btnTobler.title = d.tipModeTobler;
   document.getElementById("map-hint").innerHTML = d.mapHintHtml;
   document.getElementById("reset-pts").textContent = d.resetPts;
   document.getElementById("card-presets-title").textContent = d.cardPresets;
