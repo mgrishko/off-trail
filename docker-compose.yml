@@ -10,7 +10,7 @@ services:
       - numba_cache:/app/.numba_cache
     environment:
       - NUMBA_CACHE_DIR=/app/.numba_cache
-      - ARTIFACTS_DIR=/app/data/artifacts
+      - ARTIFACTS_DIR=/app/data/artifacts/south25
       - COST_CONFIG_PATH=/app/config/cost_config.yaml
     restart: unless-stopped
 

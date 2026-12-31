@@ -12,7 +12,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_ARTIFACTS_DIR = PROJECT_ROOT / "data" / "artifacts"
+DEFAULT_ARTIFACTS_DIR = PROJECT_ROOT / "data" / "artifacts" / "south25"
 DEFAULT_COST_CONFIG_PATH = PROJECT_ROOT / "config" / "cost_config.yaml"
 DEFAULT_STATIC_DIR = PROJECT_ROOT / "static"
 
@@ -22,15 +22,20 @@ PRESET_RC: list[dict[str, Any]] = [
     {"id": "hoverla_petros", "label": "Hoverla → Petros", "start": (295, 469), "goal": (245, 276)},
     {"id": "hoverla_shpytsi", "label": "Hoverla → Shpytsi", "start": (295, 469), "goal": (429, 632)},
     {"id": "hoverla_pip_ivan", "label": "Hoverla → Pip Ivan", "start": (295, 469), "goal": (725, 772)},
+    {"id": "pip_ivan_marmarosy", "label": "Pip Ivan Chornohirskyi → Pip Ivan Marmaroskyi", "start": (725, 772), "goal": (1154, 7)},
+    {"id": "stih_farcau", "label": "Stih → Farcău (1957 m)", "start": (1001, 605), "goal": (1240, 346)},
+    {"id": "pip_ivan_chyvchyn", "label": "Pip Ivan Chornohirskyi → Chyvchyn", "start": (725, 772), "goal": (1402, 961)},
 ]
 
 DISCLAIMER_TEXT = (
-    "Map resolution 30×30 m; Sentinel-2 (2024–2026, summer–autumn composites), "
-    "FABDEM 30 m (CC BY-NC-SA 4.0), ESA WorldCover, and OSM. Calibrated for the "
-    "summer hiking season (summer low-water conditions). Does not account for weather, "
-    "windfall, seasonal vegetation, or small rock outcrops; protected-area regulations "
-    "apply inside the Carpathian Biosphere Reserve and Carpathian National Nature Park. "
-    "Not a substitute for offline maps, GPS, and mountain navigation skills."
+    "Map resolution 30×30 m (Chornohora + Marmarosy & Chyvchyny); Sentinel-2 (2024–2026, "
+    "summer–autumn composites), FABDEM 30 m (CC BY-NC-SA 4.0), ESA WorldCover, and OSM "
+    "(Ukraine + Romania). Calibrated for the summer hiking season (summer low-water conditions). "
+    "Does not account for weather, windfall, seasonal vegetation, or small rock outcrops; "
+    "protected-area and international border-zone regulations apply inside the Carpathian "
+    "Biosphere Reserve, Carpathian National Nature Park, Maramureș Mountains Natural Park, "
+    "and along the Ukraine–Romania state border. Not a substitute for offline maps, GPS, "
+    "and mountain navigation skills."
 )
 
 

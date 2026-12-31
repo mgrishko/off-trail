@@ -34,6 +34,7 @@ class GridSpec:
 
 
 CHORNOHORA_GRID = GridSpec()
+SOUTH25_GRID = GridSpec(height=1666, width=1133)
 
 MAIN_PEAKS_RC: tuple[tuple[str, int, int], ...] = (
     ("Говерла (2061 м)", 295, 469),
@@ -43,6 +44,18 @@ MAIN_PEAKS_RC: tuple[tuple[str, int, int], ...] = (
     ("Бребенескул (2038 м)", 533, 660),
     ("Туркул (1933 м)", 434, 541),
     ("Ребра (2001 м)", 481, 609),
+)
+
+SOUTH25_PEAKS_RC: tuple[tuple[str, int, int], ...] = MAIN_PEAKS_RC + (
+    ("Stih (1651 m)", 1001, 605),
+    ("Mika-Mare / Nieneska (1815 m)", 1021, 373),
+    ("Petros Marmaroskyi (1780 m)", 1013, 53),
+    ("Pip Ivan Marmaroskyi (1936 m)", 1154, 7),
+    ("Farcau (1957 m, RO)", 1240, 346),
+    ("Mihailecu (1918 m, RO)", 1246, 295),
+    ("Chyvchyn (1766 m)", 1402, 961),
+    ("Pietrosu Bardau (1850 m, RO)", 1540, 736),
+    ("Palenytsia (1758 m)", 1609, 1068),
 )
 
 SIGNATURE_ROUTES_RC: dict[str, tuple[tuple[int, int], tuple[int, int]]] = {

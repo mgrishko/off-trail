@@ -13,7 +13,8 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import app
+from app.main import create_app
+from app.settings import AppSettings
 from router import (
     astar_search,
     build_graph,
@@ -163,7 +164,8 @@ def test_real_fastapi_end_to_end() -> None:
     if not REAL_LAYERS_V06_PATH.exists():
         pytest.skip(f"Real artifact not present: {REAL_LAYERS_V06_PATH}")
 
-    with TestClient(app) as client:
+    ch_app = create_app(AppSettings(artifacts_dir=PROJECT_ROOT / "data" / "artifacts"))
+    with TestClient(ch_app) as client:
         r_idx = client.get("/")
         assert r_idx.status_code == 200 and ("leaflet" in r_idx.text.lower())
 

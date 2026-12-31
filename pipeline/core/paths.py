@@ -15,6 +15,11 @@ class ProjectPaths:
     """
 
     root: Path = Path(__file__).resolve().parents[2]
+    proc_subdir: str | None = None
+    art_subdir: str | None = None
+    raster_prefix: str = "chornohora"
+    preview_subdir: str = "step2_preview"
+    exp1_subdir: str = "exp1_ml"
 
     @property
     def data_dir(self) -> Path:
@@ -26,15 +31,21 @@ class ProjectPaths:
 
     @property
     def proc_dir(self) -> Path:
-        return self.data_dir / "processed"
+        base = self.data_dir / "processed"
+        return base / self.proc_subdir if self.proc_subdir else base
 
     @property
     def qgis_dir(self) -> Path:
         return self.data_dir / "qgis"
 
     @property
+    def ood_qgis_dir(self) -> Path:
+        return self.data_dir / "qgis" / "south25"
+
+    @property
     def art_dir(self) -> Path:
-        return self.data_dir / "artifacts"
+        base = self.data_dir / "artifacts"
+        return base / self.art_subdir if self.art_subdir else base
 
     @property
     def experiments_dir(self) -> Path:
@@ -46,15 +57,15 @@ class ProjectPaths:
 
     @property
     def s2_tif(self) -> Path:
-        return self.proc_dir / "chornohora_s2_30m.tif"
+        return self.proc_dir / f"{self.raster_prefix}_s2_30m.tif"
 
     @property
     def dem_tif(self) -> Path:
-        return self.proc_dir / "chornohora_fabdem_30m.tif"
+        return self.proc_dir / f"{self.raster_prefix}_fabdem_30m.tif"
 
     @property
     def esa_tif(self) -> Path:
-        return self.proc_dir / "chornohora_esa_frac_30m.tif"
+        return self.proc_dir / f"{self.raster_prefix}_esa_frac_30m.tif"
 
     @property
     def fabdem_npz(self) -> Path:
@@ -78,11 +89,11 @@ class ProjectPaths:
 
     @property
     def preview_dir(self) -> Path:
-        return self.experiments_dir / "step2_preview"
+        return self.experiments_dir / self.preview_subdir
 
     @property
     def exp1_dir(self) -> Path:
-        return self.experiments_dir / "exp1_ml"
+        return self.experiments_dir / self.exp1_subdir
 
     @property
     def pilot_v05_report(self) -> Path:
@@ -90,3 +101,10 @@ class ProjectPaths:
 
 
 DEFAULT_PATHS = ProjectPaths()
+SOUTH25_PATHS = ProjectPaths(
+    proc_subdir="south25",
+    art_subdir="south25",
+    raster_prefix="south25",
+    preview_subdir="south25_step2_preview",
+    exp1_subdir="south25_ood",
+)

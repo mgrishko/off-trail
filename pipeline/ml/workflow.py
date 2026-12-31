@@ -50,7 +50,7 @@ def verify_router_compatibility(
     for k in ("dem", "p_zherep", "unc_ens", "clear_obs"):
         if np.isnan(ml_layers[k]).any():
             raise ValueError(f"NaN in {k}")
-    if ml_layers["p_zherep"].shape != CHORNOHORA_GRID.shape:
+    if ml_layers["p_zherep"].shape != esa_layers["dem"].shape:
         raise ValueError(f"Unexpected grid shape: {ml_layers['p_zherep'].shape}")
     if float(ml_layers["p_zherep"].min()) < 0.0 or float(ml_layers["p_zherep"].max()) > 1.0:
         raise ValueError("p_zherep out of [0, 1]")
@@ -149,9 +149,9 @@ def write_layers_and_manifest(
             "dropped_fids": suite.dropped,
         },
         "source_sha256": {
-            "chornohora_s2_30m.tif": sha256_file(paths.s2_tif),
-            "chornohora_fabdem_30m.tif": sha256_file(paths.dem_tif),
-            "chornohora_esa_frac_30m.tif": sha256_file(paths.esa_tif),
+            paths.s2_tif.name: sha256_file(paths.s2_tif),
+            paths.dem_tif.name: sha256_file(paths.dem_tif),
+            paths.esa_tif.name: sha256_file(paths.esa_tif),
             "osm_masks.npz": sha256_file(paths.osm_npz),
             "train_polygons_pilot.gpkg": sha256_file(paths.train_polygons_gpkg),
         },

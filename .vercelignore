@@ -46,6 +46,12 @@ data/qgis/
 data/processed/
 data/artifacts/layers_v0_5_pilot.npz
 data/artifacts/layers_v0_esa.npz
+data/artifacts/layers_v0_6_s2only.npz
+data/artifacts/manifest_v0_6_s2only.json
+data/artifacts/overlays_v0_6_bounds.json
+data/artifacts/p_zherep_v0_6_3857.png
+data/artifacts/unc_ens_v0_6_3857.png
+data/artifacts/south25/layers_v0_esa.npz
 *.tif
 *.tiff
 *.osm
