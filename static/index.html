@@ -59,6 +59,16 @@
     .swatch { width: 12px; height: 3px; border-radius: 2px; display: inline-block; }
     .disclaimer { font-size: 10.5px; color: var(--muted); line-height: 1.38; border-top: 1px solid var(--border); padding-top: 8px; }
     .status-msg { font-size: 12px; color: #fbbf24; }
+    .wp-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 8px; font-size: 11px; color: var(--muted); }
+    .wp-toolbar-actions { display: inline-flex; align-items: center; gap: 6px; }
+    .wp-toolbar button { padding: 3px 7px; font-size: 11px; }
+    .wp-list { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; max-height: 168px; overflow-y: auto; }
+    .wp-item { display: flex; align-items: center; gap: 6px; background: #0f1f1c; border: 1px solid var(--border); border-radius: 7px; padding: 4px 6px; font-size: 11px; }
+    .wp-badge { width: 19px; height: 19px; border-radius: 50%; color: #052e23; font-weight: 800; font-size: 10.5px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .wp-coords { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: var(--text); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .wp-snap { font-size: 10px; color: #fbbf24; flex-shrink: 0; }
+    .wp-actions { display: inline-flex; gap: 3px; flex-shrink: 0; }
+    .wp-actions button { padding: 1px 5px; font-size: 11px; line-height: 1.3; border-radius: 5px; }
     @media (max-width: 860px) {
       #layout { grid-template-columns: 1fr; grid-template-rows: 52vh 48vh; }
       #sidebar { order: 2; border-right: none; border-top: 1px solid var(--border); }
@@ -91,9 +101,16 @@
         <button data-mode="tobler" id="btn-mode-tobler">Tobler</button>
       </div>
       <div class="sm" style="margin-top:8px;">
-        <span id="map-hint">Click the map to place <b>A</b> and <b>B</b> (markers are draggable).</span>
-        <a href="#" id="reset-pts" style="color:#34d399;">Reset points</a>
+        <span id="map-hint">Click the map to add waypoints (up to 15; drag to move, right-click to remove).</span>
       </div>
+      <div class="wp-toolbar">
+        <span id="wp-count" class="badge">0/15</span>
+        <div class="wp-toolbar-actions">
+          <button type="button" id="reverse-pts" disabled>⇄ Reverse</button>
+          <button type="button" id="reset-pts" disabled>Reset points</button>
+        </div>
+      </div>
+      <div id="wp-list" class="wp-list"></div>
     </div>
 
     <div class="card">
@@ -164,8 +181,13 @@ const I18N = {
     tipModeMl: "Full model: relief, barriers (cliffs, lakes, >35°), trails, ESA land cover, and ML dwarf pine probability.",
     tipModeEsa: "Without ML dwarf pine: relief, barriers (cliffs, lakes, >35°), trails, and baseline ESA land cover (forest, shrubs, scree, rivers, wetlands).",
     tipModeTobler: "Relief only (Tobler) + hard barriers (cliffs, lakes, >35°) and stream fords; ignores all land cover and trail weights.",
-    mapHintHtml: "Click the map to place <b>A</b> and <b>B</b> (markers are draggable).",
+    mapHintHtml: (max) => `Click the map to add waypoints (up to <b>${max}</b>; drag to move, right-click to remove).`,
+    wpCount: (n, max) => `${n}/${max} pts`,
+    reversePts: "⇄ Reverse",
     resetPts: "Reset points",
+    wpMoveUp: "Move up",
+    wpMoveDown: "Move down",
+    wpRemove: "Remove point",
     cardPresets: "2. Quick Routes (Presets)",
     cardResult: "3. Route & Metrics",
     cardProfile: "4. Elevation Profile",
@@ -180,9 +202,10 @@ const I18N = {
     ovNoteEvaluated: "Final post-evaluation overlays are available.",
     gpxBtn: "Download GPX (ML / current)",
     esriLayer: "Esri Satellite",
-    statusIdle: "Select a preset or click A and B on the map.",
-    statusPointA: "Point A set. Click B on the map.",
-    statusReset: "Click A and B on the map or select a preset.",
+    statusIdle: "Select a preset or click on the map to add waypoints.",
+    statusOnePoint: "Point 1 set. Click the map to add point 2 (and more).",
+    statusReset: "Click the map to add waypoints or select a preset.",
+    statusLimitReached: (max) => `Maximum of ${max} waypoints reached. Remove a point to add another.`,
     statusLoading: "Computing route…",
     statusReady: (ver) => `Ready (${ver}).`,
     statusReqError: "Request error",
@@ -213,6 +236,7 @@ const I18N = {
     flagMajorRiver: "Major river",
     flagProtected: "CBR / CNNP",
     snapMsg: (a, b) => `Snapped to passable cell: A=${a} m, B=${b} m`,
+    snapMultiMsg: (parts) => `Snapped to passable cell: ${parts.join(", ")}`,
     presets: {
       shpytsi_hutyn: "Shpytsi → Hutyn Tomnatyk",
       breskul_turkul: "Breskul → Turkul",
@@ -244,8 +268,13 @@ const I18N = {
     tipModeMl: "Полная модель: рельеф, барьеры (обрывы, озёра, >35°), тропы, покров ESA и ML-вероятность жерепа.",
     tipModeEsa: "Без ML-жерепа: рельеф, барьеры (обрывы, озёра, >35°), тропы и базовый покров ESA (лес, кустарники, осыпи, реки, болота).",
     tipModeTobler: "Только рельеф (Тоблер) + жёсткие барьеры (обрывы, озёра, >35°) и броды; игнорирует весь покров и приоритет троп.",
-    mapHintHtml: "Клик по карте ставит <b>A</b> и <b>B</b> (маркеры можно таскать).",
+    mapHintHtml: (max) => `Клик по карте добавляет точки (до <b>${max}</b>; перетаскивание — сдвиг, ПКМ — удалить).`,
+    wpCount: (n, max) => `${n}/${max} точ.`,
+    reversePts: "⇄ Развернуть",
     resetPts: "Сбросить точки",
+    wpMoveUp: "Выше",
+    wpMoveDown: "Ниже",
+    wpRemove: "Удалить точку",
     cardPresets: "2. Быстрые маршруты (пресеты)",
     cardResult: "3. Маршрут и метрики",
     cardProfile: "4. Профиль высот",
@@ -260,9 +289,10 @@ const I18N = {
     ovNoteEvaluated: "Доступны финальные оверлеи после оценки теста.",
     gpxBtn: "Скачать GPX (ML / текущий)",
     esriLayer: "Esri Спутник",
-    statusIdle: "Выбери пресет или кликни A и B на карте.",
-    statusPointA: "Точка A поставлена. Кликни B на карте.",
-    statusReset: "Кликни A и B на карте или выбери пресет.",
+    statusIdle: "Выбери пресет или кликни по карте, чтобы добавить точки.",
+    statusOnePoint: "Точка 1 поставлена. Кликни по карте для добавления точки 2 (и далее).",
+    statusReset: "Кликни по карте, чтобы расставить точки, или выбери пресет.",
+    statusLimitReached: (max) => `Достигнут лимит (${max} точек). Удали точку, чтобы добавить новую.`,
     statusLoading: "Расчёт маршрута…",
     statusReady: (ver) => `Готово (${ver}).`,
     statusReqError: "Ошибка запроса",
@@ -293,6 +323,7 @@ const I18N = {
     flagMajorRiver: "Крупная река",
     flagProtected: "КБЗ / КНПП",
     snapMsg: (a, b) => `Привязка к проходимой ячейке: A=${a} м, B=${b} м`,
+    snapMultiMsg: (parts) => `Привязка к проходимой ячейке: ${parts.join(", ")}`,
     presets: {
       shpytsi_hutyn: "Шпиці → Гутин Томнатик",
       breskul_turkul: "Брескул → Туркул",
@@ -344,7 +375,18 @@ function escapeHtml(s) {
 function localizeBackendText(msg) {
   if (!msg) return "";
   const mapObj = dict().backendMessages || {};
-  return mapObj[msg] || msg;
+  if (mapObj[msg]) return mapObj[msg];
+  if (currentLang === "ru") {
+    let m = msg.match(/^Point (\d+) is outside the Chornohora working grid\.$/);
+    if (m) return `Точка ${m[1]} находится за пределами рабочей сетки Черногоры.`;
+    m = msg.match(/^Point (\d+) is too far from passable terrain \(near cliffs, lakes, or slopes > 35°\)\.$/);
+    if (m) return `Точка ${m[1]} находится слишком далеко от проходимого массива (рядом обрывы, озёра или склон > 35°).`;
+    m = msg.match(/^Leg (\d+) -> (\d+): points lie in disconnected passable regions of the map \(separated by cliffs, lakes, or slopes > 35°\)\.$/);
+    if (m) return `Участок ${m[1]} → ${m[2]}: точки лежат в разных несвязных участках проходимой карты (разделены обрывами/озёрами/склонами > 35°).`;
+    m = msg.match(/^Leg (\d+) -> (\d+): path not found\.$/);
+    if (m) return `Участок ${m[1]} → ${m[2]}: путь не найден.`;
+  }
+  return msg;
 }
 
 const map = L.map("map", { zoomControl: true }).setView([48.13, 24.53], 12);
@@ -372,7 +414,10 @@ function rebuildLayerControl() {
 
 const routeGroup = L.layerGroup().addTo(map);
 let ovP = null, ovU = null;
-let markerA = null, markerB = null;
+let waypoints = [];
+let maxWaypoints = 15;
+let activeRouteAbort = null;
+let routeReqSeq = 0;
 let mode = "both";
 let lastRoute = null;
 let metaData = null;
@@ -385,11 +430,14 @@ function renderStatus() {
     case "idle":
       statusEl.textContent = d.statusIdle;
       break;
-    case "pointA":
-      statusEl.textContent = d.statusPointA;
+    case "onePoint":
+      statusEl.textContent = d.statusOnePoint;
       break;
     case "reset":
       statusEl.textContent = d.statusReset;
+      break;
+    case "limitReached":
+      statusEl.innerHTML = `<span class="status-msg">${escapeHtml(d.statusLimitReached(maxWaypoints))}</span>`;
       break;
     case "loading":
       statusEl.textContent = d.statusLoading;
@@ -454,7 +502,8 @@ function applyLanguage(lang, persist = true) {
   btnEsa.title = d.tipModeEsa;
   btnTobler.textContent = d.modeTobler;
   btnTobler.title = d.tipModeTobler;
-  document.getElementById("map-hint").innerHTML = d.mapHintHtml;
+  document.getElementById("map-hint").innerHTML = d.mapHintHtml(maxWaypoints);
+  document.getElementById("reverse-pts").textContent = d.reversePts;
   document.getElementById("reset-pts").textContent = d.resetPts;
   document.getElementById("card-presets-title").textContent = d.cardPresets;
   document.getElementById("card-result-title").textContent = d.cardResult;
@@ -474,6 +523,7 @@ function applyLanguage(lang, persist = true) {
 
   rebuildLayerControl();
   updatePresetLabels();
+  renderWaypointList();
   renderStatus();
   if (lastRoute && lastRoute.reachable) {
     renderRoutePanels(lastRoute);
@@ -492,41 +542,193 @@ function makeIcon(label, bg) {
   });
 }
 
-function setPoints(a, b, autoFetch = true) {
-  if (markerA) map.removeLayer(markerA);
-  if (markerB) map.removeLayer(markerB);
-  markerA = L.marker(a, { draggable: true, icon: makeIcon("A", "#10b981") }).addTo(map);
-  markerB = L.marker(b, { draggable: true, icon: makeIcon("B", "#f59e0b") }).addTo(map);
-  markerA.on("dragend", () => fetchRoute());
-  markerB.on("dragend", () => fetchRoute());
-  if (autoFetch) fetchRoute();
+function waypointColor(idx, total) {
+  if (idx === 0) return "#10b981";
+  if (idx === total - 1) return "#f59e0b";
+  return "#38bdf8";
 }
 
-map.on("click", (e) => {
-  const ll = [e.latlng.lat, e.latlng.lng];
-  if (!markerA) {
-    markerA = L.marker(ll, { draggable: true, icon: makeIcon("A", "#10b981") }).addTo(map);
-    markerA.on("dragend", () => { if (markerB) fetchRoute(); });
-    statusState = { kind: "pointA" };
-    renderStatus();
-  } else if (!markerB) {
-    markerB = L.marker(ll, { draggable: true, icon: makeIcon("B", "#f59e0b") }).addTo(map);
-    markerB.on("dragend", () => fetchRoute());
-    fetchRoute();
-  } else {
-    setPoints(ll, [markerB.getLatLng().lat, markerB.getLatLng().lng], true);
-  }
-});
-
-document.getElementById("reset-pts").addEventListener("click", (e) => {
-  e.preventDefault();
-  if (markerA) { map.removeLayer(markerA); markerA = null; }
-  if (markerB) { map.removeLayer(markerB); markerB = null; }
+function clearRouteDisplay() {
   routeGroup.clearLayers();
   lastRoute = null;
   document.getElementById("metrics-body").style.display = "none";
   document.getElementById("profile-wrap").style.display = "none";
   document.getElementById("gpx-btn").disabled = true;
+}
+
+function syncWaypointIcons() {
+  const total = waypoints.length;
+  waypoints.forEach((wp, idx) => {
+    wp.marker.setIcon(makeIcon(String(idx + 1), waypointColor(idx, total)));
+  });
+}
+
+function renderWaypointList() {
+  const d = dict();
+  const listEl = document.getElementById("wp-list");
+  const countEl = document.getElementById("wp-count");
+  const revBtn = document.getElementById("reverse-pts");
+  const resetBtn = document.getElementById("reset-pts");
+  if (!listEl || !countEl) return;
+
+  const total = waypoints.length;
+  countEl.textContent = d.wpCount(total, maxWaypoints);
+  countEl.className = total >= maxWaypoints ? "badge warn" : "badge";
+  revBtn.disabled = total < 2;
+  resetBtn.disabled = total === 0;
+
+  const snapDists = (lastRoute && Array.isArray(lastRoute.snap_distances_m))
+    ? lastRoute.snap_distances_m
+    : null;
+
+  listEl.innerHTML = waypoints.map((wp, idx) => {
+    const col = waypointColor(idx, total);
+    const snapVal = (snapDists && snapDists.length === total && snapDists[idx] > 0)
+      ? `<span class="wp-snap">~${snapDists[idx]}${d.unitM}</span>`
+      : "";
+    return `<div class="wp-item">
+      <span class="wp-badge" style="background:${col}">${idx + 1}</span>
+      <span class="wp-coords">${wp.lat.toFixed(4)}, ${wp.lon.toFixed(4)}</span>
+      ${snapVal}
+      <div class="wp-actions">
+        <button type="button" data-wp-act="up" data-wp-idx="${idx}" title="${escapeHtml(d.wpMoveUp)}" ${idx === 0 ? "disabled" : ""}>↑</button>
+        <button type="button" data-wp-act="down" data-wp-idx="${idx}" title="${escapeHtml(d.wpMoveDown)}" ${idx === total - 1 ? "disabled" : ""}>↓</button>
+        <button type="button" data-wp-act="del" data-wp-idx="${idx}" title="${escapeHtml(d.wpRemove)}">×</button>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+function createWaypointEntry(lat, lon) {
+  const entry = { lat, lon, marker: null };
+  const marker = L.marker([lat, lon], {
+    draggable: true,
+    icon: makeIcon(String(waypoints.length + 1), "#38bdf8")
+  }).addTo(map);
+  entry.marker = marker;
+  marker.on("dragend", () => {
+    const ll = marker.getLatLng();
+    entry.lat = ll.lat;
+    entry.lon = ll.lng;
+    renderWaypointList();
+    if (waypoints.length >= 2) fetchRoute();
+  });
+  marker.on("contextmenu", (ev) => {
+    L.DomEvent.preventDefault(ev);
+    const idx = waypoints.indexOf(entry);
+    if (idx !== -1) removeWaypoint(idx);
+  });
+  return entry;
+}
+
+function addWaypoint(lat, lon, autoFetch = true) {
+  if (waypoints.length >= maxWaypoints) {
+    statusState = { kind: "limitReached" };
+    renderStatus();
+    return false;
+  }
+  waypoints.push(createWaypointEntry(lat, lon));
+  syncWaypointIcons();
+  renderWaypointList();
+  if (waypoints.length >= 2) {
+    if (autoFetch) fetchRoute();
+  } else {
+    clearRouteDisplay();
+    statusState = { kind: "onePoint" };
+    renderStatus();
+  }
+  return true;
+}
+
+function setWaypoints(points, autoFetch = true) {
+  if (activeRouteAbort) {
+    activeRouteAbort.abort();
+    activeRouteAbort = null;
+  }
+  waypoints.forEach((wp) => map.removeLayer(wp.marker));
+  waypoints = [];
+  points.slice(0, maxWaypoints).forEach((pt) => {
+    waypoints.push(createWaypointEntry(pt[0], pt[1]));
+  });
+  syncWaypointIcons();
+  renderWaypointList();
+  if (waypoints.length >= 2) {
+    if (autoFetch) fetchRoute();
+  } else {
+    clearRouteDisplay();
+    statusState = { kind: waypoints.length === 1 ? "onePoint" : "reset" };
+    renderStatus();
+  }
+}
+
+function removeWaypoint(idx) {
+  if (idx < 0 || idx >= waypoints.length) return;
+  const [removed] = waypoints.splice(idx, 1);
+  map.removeLayer(removed.marker);
+  syncWaypointIcons();
+  if (waypoints.length >= 2) {
+    renderWaypointList();
+    fetchRoute();
+  } else {
+    if (activeRouteAbort) {
+      activeRouteAbort.abort();
+      activeRouteAbort = null;
+    }
+    routeReqSeq += 1;
+    clearRouteDisplay();
+    renderWaypointList();
+    statusState = { kind: waypoints.length === 1 ? "onePoint" : "reset" };
+    renderStatus();
+  }
+}
+
+function moveWaypoint(idx, delta) {
+  const target = idx + delta;
+  if (idx < 0 || idx >= waypoints.length || target < 0 || target >= waypoints.length) return;
+  const tmp = waypoints[idx];
+  waypoints[idx] = waypoints[target];
+  waypoints[target] = tmp;
+  syncWaypointIcons();
+  renderWaypointList();
+  if (waypoints.length >= 2) fetchRoute();
+}
+
+function reverseWaypoints() {
+  if (waypoints.length < 2) return;
+  waypoints.reverse();
+  syncWaypointIcons();
+  renderWaypointList();
+  fetchRoute();
+}
+
+map.on("click", (e) => {
+  addWaypoint(e.latlng.lat, e.latlng.lng, true);
+});
+
+document.getElementById("wp-list").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-wp-act]");
+  if (!btn) return;
+  const idx = Number(btn.dataset.wpIdx);
+  const act = btn.dataset.wpAct;
+  if (act === "up") moveWaypoint(idx, -1);
+  else if (act === "down") moveWaypoint(idx, 1);
+  else if (act === "del") removeWaypoint(idx);
+});
+
+document.getElementById("reverse-pts").addEventListener("click", () => {
+  reverseWaypoints();
+});
+
+document.getElementById("reset-pts").addEventListener("click", () => {
+  if (activeRouteAbort) {
+    activeRouteAbort.abort();
+    activeRouteAbort = null;
+  }
+  routeReqSeq += 1;
+  waypoints.forEach((wp) => map.removeLayer(wp.marker));
+  waypoints = [];
+  clearRouteDisplay();
+  renderWaypointList();
   statusState = { kind: "reset" };
   renderStatus();
 });
@@ -536,7 +738,7 @@ document.querySelectorAll("#mode-btns button").forEach((btn) => {
     document.querySelectorAll("#mode-btns button").forEach(b => b.classList.remove("active"));
     btn.classList.add("active");
     mode = btn.dataset.mode;
-    if (markerA && markerB) fetchRoute();
+    if (waypoints.length >= 2) fetchRoute();
   });
 });
 
@@ -596,6 +798,19 @@ function renderProfile(res) {
     const col = a.on_trail ? "#38bdf8" : (a.p_zherep >= 0.5 ? "#ef4444" : "#10b981");
     html += `<line x1="${x(a.d_km).toFixed(1)}" y1="${y(a.h_m).toFixed(1)}" x2="${x(b.d_km).toFixed(1)}" y2="${y(b.h_m).toFixed(1)}" stroke="${col}" stroke-width="2.4"/>`;
   }
+
+  if (Array.isArray(res.legs) && res.legs.length > 1) {
+    let lastLabelX = -Infinity;
+    for (let i = 0; i < res.legs.length - 1; i++) {
+      const cumKm = res.legs[i].cum_distance_km;
+      const px = x(cumKm);
+      html += `<line x1="${px.toFixed(1)}" y1="${padT}" x2="${px.toFixed(1)}" y2="${padT + H}" stroke="#8fb0a8" stroke-width="1" stroke-dasharray="2 2" opacity="0.65"/>`;
+      if (px - lastLabelX >= 14) {
+        html += `<text x="${px.toFixed(1)}" y="${padT + 9}" fill="#e6f2ef" font-size="8.5" font-weight="700" text-anchor="middle">${i + 2}</text>`;
+        lastLabelX = px;
+      }
+    }
+  }
   svg.innerHTML = html;
 }
 
@@ -634,6 +849,23 @@ function renderFlags(r) {
   return tags.join("");
 }
 
+function formatSnapSummary(data, primary) {
+  const d = dict();
+  const dists = (Array.isArray(data.snap_distances_m) && data.snap_distances_m.length > 0)
+    ? data.snap_distances_m
+    : (Array.isArray(primary.snap_distances_m) ? primary.snap_distances_m : null);
+  if (dists && dists.length > 2) {
+    const nonZero = [];
+    dists.forEach((val, idx) => {
+      if (val > 0) nonZero.push(`#${idx + 1}=${val} ${d.unitM}`);
+    });
+    return nonZero.length > 0 ? d.snapMultiMsg(nonZero) : "";
+  }
+  return (primary.snap_start_m > 0 || primary.snap_goal_m > 0)
+    ? d.snapMsg(primary.snap_start_m, primary.snap_goal_m)
+    : "";
+}
+
 function renderRoutePanels(data) {
   const d = dict();
   document.getElementById("metrics-body").style.display = "block";
@@ -649,24 +881,25 @@ function renderRoutePanels(data) {
     cmpBox.innerHTML = d.compareHtml(c.zherep_avoided_m, signT, c.delta_time_min, signD, c.delta_dist_km);
     document.getElementById("flags-box").innerHTML = renderFlags(data.ml);
     renderProfile(data.ml);
-    const primary = data.ml;
-    document.getElementById("snap-box").textContent = (primary.snap_start_m > 0 || primary.snap_goal_m > 0)
-      ? d.snapMsg(primary.snap_start_m, primary.snap_goal_m) : "";
+    document.getElementById("snap-box").textContent = formatSnapSummary(data, data.ml);
   } else {
     const label = data.mode === "tobler" ? d.modeTobler : data.mode.toUpperCase();
     grid.innerHTML = metricCard(label, data.mode === "esa" ? "#f59e0b" : "#10b981", data);
     cmpBox.style.display = "none";
     document.getElementById("flags-box").innerHTML = renderFlags(data);
     renderProfile(data);
-    document.getElementById("snap-box").textContent = (data.snap_start_m > 0 || data.snap_goal_m > 0)
-      ? d.snapMsg(data.snap_start_m, data.snap_goal_m) : "";
+    document.getElementById("snap-box").textContent = formatSnapSummary(data, data);
   }
 }
 
 async function fetchRoute() {
-  if (!markerA || !markerB) return;
-  const a = [markerA.getLatLng().lat, markerA.getLatLng().lng];
-  const b = [markerB.getLatLng().lat, markerB.getLatLng().lng];
+  if (waypoints.length < 2) return;
+  if (activeRouteAbort) {
+    activeRouteAbort.abort();
+  }
+  activeRouteAbort = new AbortController();
+  const seq = ++routeReqSeq;
+  const payloadPoints = waypoints.map((w) => [w.lat, w.lon]);
   statusState = { kind: "loading" };
   renderStatus();
 
@@ -674,27 +907,26 @@ async function fetchRoute() {
     const resp = await fetch("/route", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ start: a, goal: b, mode })
+      body: JSON.stringify({ waypoints: payloadPoints, mode }),
+      signal: activeRouteAbort.signal
     });
     const data = await resp.json();
+    if (seq !== routeReqSeq) return;
     routeGroup.clearLayers();
 
     if (!resp.ok) {
-      lastRoute = null;
+      clearRouteDisplay();
+      renderWaypointList();
       statusState = { kind: "httpError", detail: typeof data.detail === "string" ? data.detail : "" };
       renderStatus();
-      document.getElementById("metrics-body").style.display = "none";
-      document.getElementById("profile-wrap").style.display = "none";
-      document.getElementById("gpx-btn").disabled = true;
       return;
     }
     if (!data.reachable) {
-      lastRoute = null;
-      statusState = { kind: "unreachable", reason: data.reason || "" };
+      clearRouteDisplay();
+      renderWaypointList();
+      const reason = data.reason || (data.ml && data.ml.reason) || (data.esa && data.esa.reason) || "";
+      statusState = { kind: "unreachable", reason };
       renderStatus();
-      document.getElementById("metrics-body").style.display = "none";
-      document.getElementById("profile-wrap").style.display = "none";
-      document.getElementById("gpx-btn").disabled = true;
       return;
     }
 
@@ -709,8 +941,11 @@ async function fetchRoute() {
       drawGeoSegments(data, false, mode === "esa" ? "#f59e0b" : null, 4.5);
     }
     renderRoutePanels(data);
+    renderWaypointList();
     document.getElementById("gpx-btn").disabled = false;
   } catch (err) {
+    if (err && err.name === "AbortError") return;
+    if (seq !== routeReqSeq) return;
     lastRoute = null;
     statusState = { kind: "networkError", err: String(err) };
     renderStatus();
@@ -722,10 +957,24 @@ document.getElementById("gpx-btn").addEventListener("click", async () => {
   const target = lastRoute.mode === "both" ? lastRoute.ml : lastRoute;
   const smooth = target.geojson.features.find(f => f.properties.kind === "route_smooth");
   if (!smooth) return;
+  const wpSource = (Array.isArray(lastRoute.snapped_waypoints) && lastRoute.snapped_waypoints.length >= 2)
+    ? lastRoute.snapped_waypoints
+    : (Array.isArray(target.snapped_waypoints) && target.snapped_waypoints.length >= 2)
+      ? target.snapped_waypoints
+      : waypoints.map((w) => [w.lat, w.lon]);
+  const gpxWaypoints = wpSource.map((pt, idx) => ({
+    lat: pt[0],
+    lon: pt[1],
+    name: `WP ${idx + 1}`
+  }));
   const resp = await fetch("/gpx", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name: `chornohora_${target.mode}`, coordinates: smooth.geometry.coordinates })
+    body: JSON.stringify({
+      name: `chornohora_${target.mode}`,
+      coordinates: smooth.geometry.coordinates,
+      waypoints: gpxWaypoints
+    })
   });
   if (!resp.ok) return;
   const blob = await resp.blob();
@@ -740,6 +989,11 @@ async function init() {
 
   const resp = await fetch("/meta");
   metaData = await resp.json();
+  if (typeof metaData.max_waypoints === "number" && metaData.max_waypoints >= 2) {
+    maxWaypoints = metaData.max_waypoints;
+    document.getElementById("map-hint").innerHTML = dict().mapHintHtml(maxWaypoints);
+    renderWaypointList();
+  }
   document.getElementById("ver-badge").textContent = metaData.data_version;
   document.getElementById("ver-badge").className = "badge ok";
   if (!metaData.test_evaluated) {
@@ -762,12 +1016,12 @@ async function init() {
     btn.dataset.defaultLabel = p.label;
     btn.textContent = (dict().presets && dict().presets[p.id]) || p.label;
     btn.addEventListener("click", () => {
-      setPoints(p.start, p.goal, true);
+      setWaypoints([p.start, p.goal], true);
       map.fitBounds([p.start, p.goal], { padding: [60, 60] });
     });
     presetBox.appendChild(btn);
     if (idx === 0) {
-      setPoints(p.start, p.goal, true);
+      setWaypoints([p.start, p.goal], true);
       map.fitBounds([p.start, p.goal], { padding: [70, 70] });
     }
   });

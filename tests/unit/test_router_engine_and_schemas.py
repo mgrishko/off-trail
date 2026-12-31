@@ -241,3 +241,106 @@ def test_analytics_helpers_zherep_exposure_segments_and_duration(layers_factory)
 
     assert format_duration_hm(59.6) == "1h 00m"
     assert format_duration_hm(125.4) == "2h 05m"
+
+
+def test_plan_waypoints_rc_junction_invariant_and_midpoint_preservation(
+    layers_factory, base_cost_config
+) -> None:
+    """Splitting an optimal path at an interior pixel preserves cost and analytics without double-counting.
+
+    [RU] Разбиение оптимального пути во внутренней точке должно сохранять стоимость и метрики
+    без двойного учёта стыка, а промежуточные точки обязаны сохраняться в сглаженном пути.
+    """
+    raw = layers_factory(h=16, w=20, p_zherep_val=0.0)
+    # Add varying elevation, a stream, and a zherep cell along row 8 to test junction accounting.
+    # [RU] Добавляем перепад высот, ручей и жереп вдоль строки 8 для проверки учёта на стыке.
+    ramp = 1400.0 + np.arange(20, dtype=np.float32)[None, :] * 3.0
+    raw["dem"] = ramp * np.ones((16, 1), dtype=np.float32)
+    raw["water"][:, 9] = True
+    raw["p_zherep"][:, 10] = 0.85
+
+    engine = RoutingEngine(raw, base_cost_config, warmup_jit=True)
+    direct = engine.plan_rc((8, 2), (8, 17), mode=RoutingMode.ML)
+    assert direct.reachable and direct.stats is not None
+    assert len(direct.raw_rows) >= 6
+
+    mid_idx = len(direct.raw_rows) // 2
+    mid_rc = (int(direct.raw_rows[mid_idx]), int(direct.raw_cols[mid_idx]))
+    via_mid = engine.plan_waypoints_rc([(8, 2), mid_rc, (8, 17)], mode=RoutingMode.ML)
+    assert via_mid.reachable and via_mid.stats is not None
+    assert len(via_mid.legs) == 2
+    assert via_mid.raw_cost_s == pytest.approx(direct.raw_cost_s, rel=1e-6)
+    assert via_mid.stats["ascent_m"] == pytest.approx(direct.stats["ascent_m"], rel=1e-6)
+    assert via_mid.stats["descent_m"] == pytest.approx(direct.stats["descent_m"], rel=1e-6)
+    assert via_mid.stats["water_crossings"] == direct.stats["water_crossings"]
+    assert via_mid.stats["distance_km"] == pytest.approx(direct.stats["distance_km"], rel=1e-6)
+
+    _, direct_zh = compute_zherep_exposure(direct.raw_rows, direct.raw_cols, raw, cell_size_m=30.0)
+    _, via_zh = compute_zherep_exposure(via_mid.raw_rows, via_mid.raw_cols, raw, cell_size_m=30.0)
+    assert via_zh == pytest.approx(direct_zh, rel=1e-6)
+
+    # Off-line intermediate waypoint must be preserved verbatim in the smoothed geometry.
+    # [RU] Промежуточная точка в стороне обязана сохраняться в сглаженной геометрии.
+    detour = engine.plan_waypoints_rc([(8, 2), (3, 10), (8, 17)], mode=RoutingMode.ML)
+    assert detour.reachable and detour.stats is not None
+    smooth_pts = set(zip(detour.smooth_rows.tolist(), detour.smooth_cols.tolist(), strict=True))
+    assert (3, 10) in smooth_pts
+    assert len(detour.legs) == 2
+    assert detour.legs[0].cum_raw_distance_km < detour.legs[1].cum_raw_distance_km
+
+
+def test_plan_waypoints_rc_degenerate_loop_disconnected_and_bounds(
+    layers_factory, base_cost_config
+) -> None:
+    """Test consecutive duplicates, zero-length route, loop, disconnected fast-fail, and out-of-bounds.
+
+    [RU] Проверка дубликатов подряд, нулевого маршрута, кольца, O(1) отказа по связности и выхода за сетку.
+    """
+    raw = layers_factory(h=14, w=16)
+    engine = RoutingEngine(raw, base_cost_config, warmup_jit=True)
+
+    # Consecutive duplicate waypoint: [A, A, B]
+    dup = engine.plan_waypoints_rc([(3, 2), (3, 2), (3, 12)], mode=RoutingMode.ML)
+    assert dup.reachable and dup.stats is not None
+    assert len(dup.legs) == 2
+    assert dup.legs[0].distance_km == 0.0
+    assert dup.legs[1].distance_km > 0.0
+
+    # All identical waypoints: [A, A, A]
+    zero = engine.plan_waypoints_rc([(5, 5), (5, 5), (5, 5)], mode=RoutingMode.ML)
+    assert zero.reachable and zero.stats is not None
+    assert len(zero.raw_rows) == 1
+    assert zero.stats["distance_km"] == 0.0
+    assert zero.raw_cost_s == 0.0
+
+    # Loop: [A, B, C, A]
+    loop = engine.plan_waypoints_rc([(2, 2), (2, 10), (10, 10), (2, 2)], mode=RoutingMode.ESA)
+    assert loop.reachable and loop.stats is not None
+    assert len(loop.legs) == 3
+    assert loop.snapped_start_rc == loop.snapped_goal_rc == (2, 2)
+    assert loop.stats["distance_km"] > 0.0
+
+    # Fewer than 2 points -> ValueError; out-of-bounds waypoint -> OutOfGridError.
+    with pytest.raises(ValueError, match="At least 2"):
+        engine.plan_waypoints_rc([(2, 2)], mode=RoutingMode.ML)
+    with pytest.raises(OutOfGridError, match="Waypoint 3"):
+        engine.plan_waypoints_rc([(2, 2), (2, 5), (99, 99)], mode=RoutingMode.ML)
+
+    # plan_waypoints_latlon out-of-bounds error mentions Point 3.
+    p1 = tuple(engine.mapper.rc_to_latlon(2, 2))
+    p2 = tuple(engine.mapper.rc_to_latlon(2, 6))
+    with pytest.raises(OutOfGridError, match="Point 3"):
+        engine.plan_waypoints_latlon([p1, p2, (50.45, 30.52)], mode=RoutingMode.ML)
+
+    # Disconnected middle waypoint fails fast in O(1) without running A*.
+    raw_wall = layers_factory(h=12, w=14)
+    raw_wall["cliff"][:, 6] = True
+    engine_wall = RoutingEngine(raw_wall, base_cost_config, warmup_jit=False)
+    disj = engine_wall.plan_waypoints_rc(
+        [(2, 2), (2, 10), (8, 10)], mode=RoutingMode.ML, already_snapped=True
+    )
+    assert disj.reachable is False
+    assert disj.failed_point_index == 1
+    assert disj.failed_leg_index == 0
+    assert disj.astar_ms == 0.0
+    assert disj.reason is not None and "disconnected" in disj.reason

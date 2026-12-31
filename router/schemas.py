@@ -494,6 +494,27 @@ def _empty_int32() -> np.ndarray:
 
 
 @dataclass(frozen=True, slots=True)
+class RouteLegResult:
+    """Per-leg routing metrics for multi-waypoint routes.
+
+    [RU] Метрики отдельного участка (leg) многоточечного маршрута.
+    """
+
+    index: int
+    start_rc: tuple[int, int]
+    goal_rc: tuple[int, int]
+    raw_cost_s: float
+    smooth_cost_s: float
+    distance_km: float
+    smooth_distance_km: float
+    ascent_m: float
+    descent_m: float
+    expanded_nodes: int
+    astar_ms: float
+    cum_raw_distance_km: float
+
+
+@dataclass(frozen=True, slots=True)
 class RoutePlanResult:
     """Typed route planning result returned by RoutingEngine.
 
@@ -517,3 +538,8 @@ class RoutePlanResult:
     snapped_start_rc: tuple[int, int] | None = None
     snapped_goal_rc: tuple[int, int] | None = None
     stats: dict[str, Any] | None = None
+    legs: tuple[RouteLegResult, ...] = ()
+    snapped_waypoints_rc: tuple[tuple[int, int], ...] = ()
+    snap_distances_m: tuple[float, ...] = ()
+    failed_point_index: int | None = None
+    failed_leg_index: int | None = None

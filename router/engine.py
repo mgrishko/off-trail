@@ -10,7 +10,7 @@ import math
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +26,7 @@ from router.cost_model import (
 from router.schemas import (
     CostConfig,
     RasterLayers,
+    RouteLegResult,
     RoutePlanResult,
     RoutingGraph,
     RoutingMode,
@@ -41,6 +42,21 @@ class OutOfGridError(ValueError):
 
     [RU] Координаты точки выходят за границы рабочей растровой сетки.
     """
+
+
+def _concat_paths(arrays: list[np.ndarray]) -> np.ndarray:
+    """Concatenate consecutive leg coordinate arrays without duplicating junction pixels.
+
+    [RU] Склеить массивы координат соседних участков без дублирования стыкового пикселя.
+    """
+    if not arrays:
+        return np.empty(0, dtype=np.int32)
+    parts: list[np.ndarray] = [np.asarray(arrays[0], dtype=np.int32)]
+    for arr in arrays[1:]:
+        part = np.asarray(arr, dtype=np.int32)
+        if len(part) > 1:
+            parts.append(part[1:])
+    return np.concatenate(parts) if len(parts) > 1 else parts[0].copy()
 
 
 class CoordinateMapper:
@@ -356,6 +372,20 @@ class RoutingEngine:
             self.layers,
             self.layers.cell_size_m,
         )
+        leg = RouteLegResult(
+            index=0,
+            start_rc=(sr, sc),
+            goal_rc=(gr, gc),
+            raw_cost_s=float(raw_cost_s),
+            smooth_cost_s=float(sm_cost_s),
+            distance_km=float(stats["distance_km"]),
+            smooth_distance_km=float(stats["smooth_distance_km"]),
+            ascent_m=float(stats["ascent_m"]),
+            descent_m=float(stats["descent_m"]),
+            expanded_nodes=int(expanded),
+            astar_ms=float(astar_ms),
+            cum_raw_distance_km=float(stats["distance_km"]),
+        )
         return RoutePlanResult(
             mode=routing_mode,
             theta_per_hour=float(theta_per_hour),
@@ -373,6 +403,277 @@ class RoutingEngine:
             snapped_start_rc=(sr, sc),
             snapped_goal_rc=(gr, gc),
             stats=stats,
+            legs=(leg,),
+            snapped_waypoints_rc=((sr, sc), (gr, gc)),
+            snap_distances_m=(float(s_snap_m), float(g_snap_m)),
+        )
+
+    def plan_waypoints_rc(
+        self,
+        points_rc: Sequence[tuple[int, int]],
+        *,
+        mode: str | RoutingMode = RoutingMode.ML,
+        theta_per_hour: float = 0.0,
+        snap_radius: int = 20,
+        already_snapped: bool = False,
+        snap_distances_m: Sequence[float] | None = None,
+    ) -> RoutePlanResult:
+        """Plan and smooth a continuous route passing through an ordered sequence of grid cells.
+
+        [RU] Построить и сгладить непрерывный маршрут через упорядоченную последовательность ячеек.
+        """
+        routing_mode = parse_routing_mode(mode)
+        n_pts = len(points_rc)
+        if n_pts < 2:
+            raise ValueError("At least 2 waypoints are required.")
+
+        raw_pts: list[tuple[int, int]] = []
+        for idx, pt in enumerate(points_rc):
+            r0, c0 = int(pt[0]), int(pt[1])
+            if not self.mapper.in_bounds(r0, c0):
+                raise OutOfGridError(
+                    f"Waypoint {idx + 1} cell {(r0, c0)} is outside grid {self.layers.shape}"
+                )
+            raw_pts.append((r0, c0))
+
+        if already_snapped:
+            snapped_rc = tuple(raw_pts)
+            if snap_distances_m is None:
+                snaps = (0.0,) * n_pts
+            else:
+                if len(snap_distances_m) != n_pts:
+                    raise ValueError(
+                        f"snap_distances_m length ({len(snap_distances_m)}) must match points_rc ({n_pts})"
+                    )
+                snaps = tuple(float(d) for d in snap_distances_m)
+        else:
+            snapped_list: list[tuple[int, int]] = []
+            snap_list: list[float] = []
+            for idx, (r0, c0) in enumerate(raw_pts):
+                sn = self.snap_point(r0, c0, max_radius=snap_radius)
+                if sn is None:
+                    reason = (
+                        "Point A or B is too far from passable terrain "
+                        "(near cliffs, lakes, or slopes > 35°)."
+                        if n_pts == 2
+                        else f"Point {idx + 1} is too far from passable terrain "
+                        "(near cliffs, lakes, or slopes > 35°)."
+                    )
+                    return RoutePlanResult(
+                        mode=routing_mode,
+                        theta_per_hour=float(theta_per_hour),
+                        reachable=False,
+                        reason=reason,
+                        failed_point_index=idx,
+                    )
+                snapped_list.append((sn[0], sn[1]))
+                snap_list.append(float(sn[2]))
+            snapped_rc = tuple(snapped_list)
+            snaps = tuple(snap_list)
+
+        # Upfront O(1) connected-component check across all waypoints before running A*.
+        # [RU] Предварительная O(1) проверка связности всех точек до запуска A*.
+        cid0 = int(self.component_id[snapped_rc[0][0], snapped_rc[0][1]])
+        if cid0 == 0:
+            return RoutePlanResult(
+                mode=routing_mode,
+                theta_per_hour=float(theta_per_hour),
+                reachable=False,
+                reason=(
+                    "Points lie in disconnected passable regions of the map "
+                    "(separated by cliffs, lakes, or slopes > 35°)."
+                ),
+                snap_start_m=snaps[0],
+                snap_goal_m=snaps[-1],
+                snapped_start_rc=snapped_rc[0],
+                snapped_goal_rc=snapped_rc[-1],
+                snapped_waypoints_rc=snapped_rc,
+                snap_distances_m=snaps,
+                failed_point_index=0,
+                failed_leg_index=0,
+            )
+
+        for idx in range(1, n_pts):
+            cid_i = int(self.component_id[snapped_rc[idx][0], snapped_rc[idx][1]])
+            if cid_i != cid0:
+                reason = (
+                    "Points lie in disconnected passable regions of the map "
+                    "(separated by cliffs, lakes, or slopes > 35°)."
+                    if n_pts == 2
+                    else f"Leg {idx} -> {idx + 1}: points lie in disconnected passable regions "
+                    "of the map (separated by cliffs, lakes, or slopes > 35°)."
+                )
+                return RoutePlanResult(
+                    mode=routing_mode,
+                    theta_per_hour=float(theta_per_hour),
+                    reachable=False,
+                    reason=reason,
+                    snap_start_m=snaps[0],
+                    snap_goal_m=snaps[-1],
+                    snapped_start_rc=snapped_rc[0],
+                    snapped_goal_rc=snapped_rc[-1],
+                    snapped_waypoints_rc=snapped_rc,
+                    snap_distances_m=snaps,
+                    failed_point_index=idx,
+                    failed_leg_index=idx - 1,
+                )
+
+        if n_pts == 2:
+            return self.plan_rc(
+                snapped_rc[0],
+                snapped_rc[1],
+                mode=routing_mode,
+                theta_per_hour=theta_per_hour,
+                already_snapped=True,
+                snap_distances_m=(snaps[0], snaps[1]),
+            )
+
+        leg_plans: list[RoutePlanResult] = []
+        raw_r_parts: list[np.ndarray] = []
+        raw_c_parts: list[np.ndarray] = []
+        sm_r_parts: list[np.ndarray] = []
+        sm_c_parts: list[np.ndarray] = []
+        junction_raw_indices: list[int] = []
+        current_raw_len = 0
+        total_astar_ms = 0.0
+        total_expanded = 0
+
+        for leg_idx in range(n_pts - 1):
+            p0 = snapped_rc[leg_idx]
+            p1 = snapped_rc[leg_idx + 1]
+            lp = self.plan_rc(
+                p0,
+                p1,
+                mode=routing_mode,
+                theta_per_hour=theta_per_hour,
+                already_snapped=True,
+                snap_distances_m=(snaps[leg_idx], snaps[leg_idx + 1]),
+            )
+            total_astar_ms += float(lp.astar_ms)
+            total_expanded += int(lp.expanded_nodes)
+            if not lp.reachable or lp.stats is None:
+                return RoutePlanResult(
+                    mode=routing_mode,
+                    theta_per_hour=float(theta_per_hour),
+                    reachable=False,
+                    reason=lp.reason or f"Leg {leg_idx + 1} -> {leg_idx + 2}: path not found.",
+                    astar_ms=total_astar_ms,
+                    expanded_nodes=total_expanded,
+                    snap_start_m=snaps[0],
+                    snap_goal_m=snaps[-1],
+                    snapped_start_rc=snapped_rc[0],
+                    snapped_goal_rc=snapped_rc[-1],
+                    snapped_waypoints_rc=snapped_rc,
+                    snap_distances_m=snaps,
+                    failed_point_index=leg_idx + 1,
+                    failed_leg_index=leg_idx,
+                )
+
+            leg_plans.append(lp)
+            raw_r_parts.append(lp.raw_rows)
+            raw_c_parts.append(lp.raw_cols)
+            sm_r_parts.append(lp.smooth_rows)
+            sm_c_parts.append(lp.smooth_cols)
+
+            if leg_idx == 0:
+                current_raw_len = len(lp.raw_rows)
+            elif len(lp.raw_rows) > 1:
+                current_raw_len += len(lp.raw_rows) - 1
+            junction_raw_indices.append(max(0, current_raw_len - 1))
+
+        merged_raw_r = _concat_paths(raw_r_parts)
+        merged_raw_c = _concat_paths(raw_c_parts)
+        merged_sm_r = _concat_paths(sm_r_parts)
+        merged_sm_c = _concat_paths(sm_c_parts)
+        total_raw_cost = float(sum(lp.raw_cost_s for lp in leg_plans))
+        total_sm_cost = float(sum(lp.smooth_cost_s for lp in leg_plans))
+
+        stats = compute_route_stats(
+            merged_raw_r,
+            merged_raw_c,
+            merged_sm_r,
+            merged_sm_c,
+            total_raw_cost,
+            total_sm_cost,
+            self.layers,
+            self.layers.cell_size_m,
+        )
+
+        dists_km_arr = stats["dists_km_arr"]
+        legs: list[RouteLegResult] = []
+        for leg_idx, (lp, j_idx) in enumerate(zip(leg_plans, junction_raw_indices, strict=True)):
+            assert lp.stats is not None
+            cum_km = float(dists_km_arr[j_idx]) if len(dists_km_arr) > 0 else 0.0
+            legs.append(
+                RouteLegResult(
+                    index=leg_idx,
+                    start_rc=snapped_rc[leg_idx],
+                    goal_rc=snapped_rc[leg_idx + 1],
+                    raw_cost_s=float(lp.raw_cost_s),
+                    smooth_cost_s=float(lp.smooth_cost_s),
+                    distance_km=float(lp.stats["distance_km"]),
+                    smooth_distance_km=float(lp.stats["smooth_distance_km"]),
+                    ascent_m=float(lp.stats["ascent_m"]),
+                    descent_m=float(lp.stats["descent_m"]),
+                    expanded_nodes=int(lp.expanded_nodes),
+                    astar_ms=float(lp.astar_ms),
+                    cum_raw_distance_km=cum_km,
+                )
+            )
+
+        return RoutePlanResult(
+            mode=routing_mode,
+            theta_per_hour=float(theta_per_hour),
+            reachable=True,
+            raw_rows=merged_raw_r,
+            raw_cols=merged_raw_c,
+            smooth_rows=merged_sm_r,
+            smooth_cols=merged_sm_c,
+            raw_cost_s=total_raw_cost,
+            smooth_cost_s=total_sm_cost,
+            expanded_nodes=total_expanded,
+            astar_ms=total_astar_ms,
+            snap_start_m=snaps[0],
+            snap_goal_m=snaps[-1],
+            snapped_start_rc=snapped_rc[0],
+            snapped_goal_rc=snapped_rc[-1],
+            stats=stats,
+            legs=tuple(legs),
+            snapped_waypoints_rc=snapped_rc,
+            snap_distances_m=snaps,
+        )
+
+    def plan_waypoints_latlon(
+        self,
+        waypoints_latlon: Sequence[tuple[float, float]],
+        *,
+        mode: str | RoutingMode = RoutingMode.ML,
+        theta_per_hour: float = 0.0,
+        snap_radius: int = 20,
+    ) -> RoutePlanResult:
+        """Plan a continuous route through an ordered sequence of WGS84 (lat, lon) coordinates.
+
+        [RU] Построить непрерывный маршрут через упорядоченную последовательность координат WGS84 (lat, lon).
+        """
+        n_pts = len(waypoints_latlon)
+        if n_pts < 2:
+            raise ValueError("At least 2 waypoints are required.")
+
+        pts_rc: list[tuple[int, int]] = []
+        for idx, (lat, lon) in enumerate(waypoints_latlon):
+            r0, c0 = self.mapper.latlon_to_rc(lat, lon)
+            if not self.mapper.in_bounds(r0, c0):
+                if n_pts == 2:
+                    label = "Point A" if idx == 0 else "Point B"
+                    raise OutOfGridError(f"{label} is outside the Chornohora working grid.")
+                raise OutOfGridError(f"Point {idx + 1} is outside the Chornohora working grid.")
+            pts_rc.append((r0, c0))
+
+        return self.plan_waypoints_rc(
+            pts_rc,
+            mode=mode,
+            theta_per_hour=theta_per_hour,
+            snap_radius=snap_radius,
         )
 
     def plan_latlon(

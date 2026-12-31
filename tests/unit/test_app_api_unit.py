@@ -494,3 +494,181 @@ def test_basic_auth_middleware(make_synthetic_app_client, tmp_path) -> None:
         r_root = client.get("/", headers={"Authorization": f"Basic {good}"})
         assert r_root.status_code == 200
         assert "<h1>OK</h1>" in r_root.text
+
+
+# ---------------------------------------------------------------------------
+# Multi-waypoint routing (2..15 waypoints) and GPX <wpt> export
+# [RU] Многоточечная маршрутизация (2..15 точек) и экспорт <wpt> в GPX
+# ---------------------------------------------------------------------------
+
+
+def test_meta_exposes_max_waypoints(make_synthetic_app_client) -> None:
+    client, _, _, _ = make_synthetic_app_client()
+    with client:
+        resp = client.get("/meta")
+        assert resp.status_code == 200
+        assert resp.json()["max_waypoints"] == 15
+
+
+def test_route_waypoints_validation_and_limits(make_synthetic_app_client) -> None:
+    client, state, _, _ = make_synthetic_app_client()
+    with client:
+        p1 = state.rc_to_latlon(2, 2)
+        p2 = state.rc_to_latlon(2, 10)
+        p3 = state.rc_to_latlon(10, 10)
+        p4 = state.rc_to_latlon(10, 2)
+
+        # 2, 4, and 15 waypoints -> HTTP 200.
+        assert client.post("/route", json={"waypoints": [p1, p2], "mode": "ml"}).status_code == 200
+        assert client.post("/route", json={"waypoints": [p1, p2, p3, p4], "mode": "ml"}).status_code == 200
+        pts_15 = [state.rc_to_latlon(2, 2 + i) for i in range(15)]
+        r15 = client.post("/route", json={"waypoints": pts_15, "mode": "ml"})
+        assert r15.status_code == 200
+        assert len(r15.json()["legs"]) == 14
+        assert len(r15.json()["snapped_waypoints"]) == 15
+
+        # 1 point or 16 points -> HTTP 422.
+        assert client.post("/route", json={"waypoints": [p1], "mode": "ml"}).status_code == 422
+        pts_16 = [state.rc_to_latlon(2, 2 + i) for i in range(16)]
+        assert client.post("/route", json={"waypoints": pts_16, "mode": "ml"}).status_code == 422
+
+        # Mixing start/goal with waypoints, or providing neither -> HTTP 422.
+        assert (
+            client.post("/route", json={"start": p1, "goal": p2, "waypoints": [p1, p2]}).status_code == 422
+        )
+        assert client.post("/route", json={"start": p1}).status_code == 422
+        assert client.post("/route", json={"mode": "ml"}).status_code == 422
+
+        # Out-of-WGS84 and NaN inside waypoints -> HTTP 422.
+        assert client.post("/route", json={"waypoints": [p1, [95.0, 24.5]]}).status_code == 422
+        r_nan = client.post(
+            "/route",
+            content='{"waypoints": [[48.1, 24.5], [NaN, 24.5]]}',
+            headers={"Content-Type": "application/json"},
+        )
+        assert r_nan.status_code == 422
+
+        # Out-of-grid 3rd waypoint -> HTTP 400 mentioning Point 3.
+        r_oob = client.post("/route", json={"waypoints": [p1, p2, [50.45, 30.52]], "mode": "ml"})
+        assert r_oob.status_code == 400
+        assert "Point 3" in r_oob.json()["detail"]
+
+
+def test_route_waypoints_both_and_single_modes(make_synthetic_app_client, base_cost_config) -> None:
+    layers = make_synthetic_layers(h=24, w=24, cfg=base_cost_config, default_esa_class=30)
+    layers["p_zherep"][8:16, 8:15] = 0.95
+    client, state, _, _ = make_synthetic_app_client(layers)
+    with client:
+        wps = [
+            state.rc_to_latlon(3, 2),
+            state.rc_to_latlon(12, 4),
+            state.rc_to_latlon(12, 20),
+            state.rc_to_latlon(20, 18),
+        ]
+        resp = client.post("/route", json={"waypoints": wps, "mode": "both"})
+        assert resp.status_code == 200
+        d = resp.json()
+        assert d["mode"] == "both"
+        assert d["reachable"] is True
+        assert len(d["snapped_waypoints"]) == 4
+        assert len(d["snap_distances_m"]) == 4
+        assert d["snapped_start"] == d["snapped_waypoints"][0]
+        assert d["snapped_goal"] == d["snapped_waypoints"][-1]
+        assert {"delta_dist_km", "delta_time_min", "zherep_avoided_m"} <= set(d["comparison"].keys())
+
+        for key in ("esa", "ml"):
+            sub = d[key]
+            assert sub["reachable"] is True
+            assert len(sub["legs"]) == 3
+            cums = [leg["cum_distance_km"] for leg in sub["legs"]]
+            assert cums[0] < cums[1] < cums[2]
+            assert cums[-1] == pytest.approx(sub["profile"][-1]["d_km"], abs=0.01)
+
+        # Single mode (ml) also populates snapped_waypoints, snap_distances_m, and legs.
+        resp_ml = client.post("/route", json={"waypoints": wps, "mode": "ml"})
+        assert resp_ml.status_code == 200
+        d_ml = resp_ml.json()
+        assert d_ml["reachable"] is True
+        assert len(d_ml["snapped_waypoints"]) == 4
+        assert len(d_ml["snap_distances_m"]) == 4
+        assert len(d_ml["legs"]) == 3
+
+
+def test_route_waypoints_unreachable_reports_failed_point_index(
+    make_synthetic_app_client, base_cost_config
+) -> None:
+    # 1. 3rd waypoint deep inside a cliff block (> snap_max_radius) -> failed_point_index == 2.
+    layers = make_synthetic_layers(h=50, w=50, cfg=base_cost_config)
+    layers["cliff"][0:25, 0:25] = True
+    client, state, _, _ = make_synthetic_app_client(layers)
+    with client:
+        wps = [
+            state.rc_to_latlon(40, 40),
+            state.rc_to_latlon(40, 30),
+            state.rc_to_latlon(1, 1),
+        ]
+        resp = client.post("/route", json={"waypoints": wps, "mode": "ml"})
+        assert resp.status_code == 200
+        d = resp.json()
+        assert d["reachable"] is False
+        assert d["failed_point_index"] == 2
+        assert "Point 3" in d["reason"]
+
+    # 2. 3rd waypoint in a disconnected component -> failed_point_index == 2, failed_leg_index == 1.
+    layers2 = make_synthetic_layers(h=14, w=16, cfg=base_cost_config)
+    layers2["cliff"][:, 8] = True
+    recompute_components(layers2, base_cost_config)
+    client2, state2, _, _ = make_synthetic_app_client(layers2)
+    with client2:
+        wps2 = [
+            state2.rc_to_latlon(2, 2),
+            state2.rc_to_latlon(10, 4),
+            state2.rc_to_latlon(6, 12),
+        ]
+        # Snap radius small enough or test compute_waypoints_route_rc directly on pre-snapped cells.
+        res_disj = state2.compute_waypoints_route_rc(
+            "ml", [(2, 2), (10, 4), (6, 12)], [0.0, 0.0, 0.0], 0.0
+        ).model_dump(exclude_none=True)
+        assert res_disj["reachable"] is False
+        assert res_disj["failed_point_index"] == 2
+        assert res_disj["failed_leg_index"] == 1
+        assert "disconnected" in res_disj["reason"]
+        assert len(wps2) == 3
+
+
+def test_gpx_export_with_waypoints(make_synthetic_app_client) -> None:
+    client, _, _, _ = make_synthetic_app_client()
+    with client:
+        resp = client.post(
+            "/gpx",
+            json={
+                "name": "Chornohora traverse",
+                "coordinates": [[24.50, 48.16, 2061.0], [24.48, 48.15, 1911.0], [24.45, 48.14, 1863.0]],
+                "waypoints": [
+                    {"lat": 48.16, "lon": 24.50, "name": "WP 1", "ele": 2061.0},
+                    {"lat": 48.15, "lon": 24.48, "name": "WP 2", "ele": 1911.0},
+                    {"lat": 48.14, "lon": 24.45, "name": "WP 3"},
+                ],
+            },
+        )
+        assert resp.status_code == 200
+        parsed = gpxpy.parse(resp.text)
+        assert len(parsed.waypoints) == 3
+        assert parsed.waypoints[0].name == "WP 1"
+        assert parsed.waypoints[0].latitude == pytest.approx(48.16)
+        assert parsed.waypoints[0].longitude == pytest.approx(24.50)
+        assert parsed.waypoints[0].elevation == pytest.approx(2061.0)
+        assert parsed.waypoints[2].name == "WP 3"
+        assert parsed.waypoints[2].elevation is None
+
+        # More than 15 GPX waypoints -> HTTP 422.
+        too_many_wps = [{"lat": 48.15, "lon": 24.5, "name": f"WP {i}"} for i in range(16)]
+        r_bad = client.post(
+            "/gpx",
+            json={
+                "name": "too_many",
+                "coordinates": [[24.50, 48.16], [24.45, 48.14]],
+                "waypoints": too_many_wps,
+            },
+        )
+        assert r_bad.status_code == 422

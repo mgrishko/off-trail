@@ -10,6 +10,7 @@ import logging
 import math
 import re
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -18,6 +19,7 @@ import gpxpy.gpx
 import numpy as np
 
 from app.schemas import (
+    MAX_WAYPOINTS,
     BothRoutesResponse,
     GeoJsonFeature,
     GeoJsonFeatureCollection,
@@ -29,6 +31,7 @@ from app.schemas import (
     PresetRoute,
     ProfilePoint,
     RouteFlags,
+    RouteLegSummary,
     RouteRequest,
     RouteResponse,
     SingleRouteResponse,
@@ -36,7 +39,7 @@ from app.schemas import (
 )
 from app.settings import DISCLAIMER_TEXT, PRESET_RC, AppSettings
 from router.engine import OutOfGridError, RoutingEngine
-from router.schemas import RoutingMode, parse_routing_mode
+from router.schemas import RoutePlanResult, RoutingMode, parse_routing_mode
 from router.smoothing import classify_route_segments, format_duration_hm
 
 logger = logging.getLogger(__name__)
@@ -261,6 +264,7 @@ class RoutingService:
             presets=self.presets,
             warnings_config=self.engine.cfg.warnings.model_dump(),
             disclaimer=DISCLAIMER_TEXT,
+            max_waypoints=MAX_WAYPOINTS,
         )
 
     def resolve_overlay_path(self, filename: str) -> Path:
@@ -278,38 +282,35 @@ class RoutingService:
             raise OverlayNotFoundError("Overlay file missing")
         return path
 
-    def compute_single_route_rc(
+    def _plan_to_response(
         self,
-        mode: str | RoutingMode,
-        sr: int,
-        sc: int,
-        gr: int,
-        gc: int,
-        s_snap_m: float,
-        g_snap_m: float,
-        theta_per_hour: float = 0.0,
+        plan: RoutePlanResult,
     ) -> SingleRouteResponse | UnreachableRouteResponse:
-        """Compute a single route between pre-snapped pixels and build GeoJSON, profile, and flags.
+        """Convert a RoutingEngine plan result into an API response with GeoJSON, profile, flags, and legs.
 
-        [RU] Построить одиночный маршрут между уже привязанными пикселями и собрать GeoJSON/профиль/флаги.
+        [RU] Преобразовать результат RoutingEngine в API-ответ с GeoJSON, профилем, флагами и участками.
         """
-        routing_mode = parse_routing_mode(mode)
-        mode_lit: Literal["tobler", "esa", "ml"] = routing_mode.value  # type: ignore[assignment]
-        plan = self.engine.plan_rc(
-            (sr, sc),
-            (gr, gc),
-            mode=routing_mode,
-            theta_per_hour=theta_per_hour,
-            already_snapped=True,
-            snap_distances_m=(s_snap_m, g_snap_m),
+        mode_lit: Literal["tobler", "esa", "ml"] = plan.mode.value  # type: ignore[assignment]
+        snapped_waypoints = (
+            [self.rc_to_latlon(r, c) for r, c in plan.snapped_waypoints_rc]
+            if plan.snapped_waypoints_rc
+            else None
         )
+        snap_distances = (
+            [round(float(d), 1) for d in plan.snap_distances_m] if plan.snap_distances_m else None
+        )
+
         if not plan.reachable or plan.stats is None:
             return UnreachableRouteResponse(
                 mode=mode_lit,
                 reachable=False,
                 reason=plan.reason or "Path not found.",
-                snap_start_m=round(float(s_snap_m), 1),
-                snap_goal_m=round(float(g_snap_m), 1),
+                snap_start_m=round(float(plan.snap_start_m), 1),
+                snap_goal_m=round(float(plan.snap_goal_m), 1),
+                snapped_waypoints=snapped_waypoints,
+                snap_distances_m=snap_distances,
+                failed_point_index=plan.failed_point_index,
+                failed_leg_index=plan.failed_leg_index,
                 data_version=self.data_version,
             )
 
@@ -333,7 +334,7 @@ class RoutingService:
 
         # Merge consecutive edges with the same risk class into GeoJSON segments.
         # [RU] Объединяем подряд идущие рёбра одного типа риска в GeoJSON-сегменты.
-        raw_lonlat = [self.rc_to_lonlat(int(r), int(c)) for r, c in zip(r_arr, c_arr)]
+        raw_lonlat = [self.rc_to_lonlat(int(r), int(c)) for r, c in zip(r_arr, c_arr, strict=True)]
         seg_features: list[GeoJsonFeature] = []
         cur_kind: str | None = None
         cur_coords: list[list[float]] = []
@@ -364,13 +365,15 @@ class RoutingService:
 
         dem = layers.dem
         smooth_coords_3d: list[list[float]] = []
-        for r, c in zip(sm_r, sm_c):
+        for r, c in zip(sm_r, sm_c, strict=True):
             lon, lat = self.rc_to_lonlat(int(r), int(c))
             smooth_coords_3d.append([round(lon, 6), round(lat, 6), round(float(dem[int(r), int(c)]), 1)])
 
         # Compute effective ML arrays along route points only (without allocating full grids).
         # [RU] Эффективные ML-массивы только вдоль точек маршрута (без аллокации полной матрицы).
-        trail_road_pts = layers.trail[r_arr, c_arr].astype(np.bool_) | layers.road[r_arr, c_arr].astype(np.bool_)
+        trail_road_pts = layers.trail[r_arr, c_arr].astype(np.bool_) | layers.road[r_arr, c_arr].astype(
+            np.bool_
+        )
         eff_mask_pts = layers.subalpine[r_arr, c_arr].astype(np.bool_) & (~trail_road_pts)
         eff_p_pts = np.where(eff_mask_pts, layers.p_zherep[r_arr, c_arr], 0.0)
         eff_u_pts = np.where(eff_mask_pts, layers.unc_ens[r_arr, c_arr], 0.0)
@@ -415,9 +418,23 @@ class RoutingService:
             touches_protected=bool(np.any(layers.protected[r_arr, c_arr])),
         )
 
+        legs_summary = [
+            RouteLegSummary(
+                index=leg.index,
+                distance_km=round(float(leg.smooth_distance_km), 2),
+                time_min=round(float(leg.smooth_cost_s / 60.0), 1),
+                time_str=format_duration_hm(float(leg.smooth_cost_s / 60.0)),
+                ascent_m=round(float(leg.ascent_m)),
+                descent_m=round(float(leg.descent_m)),
+                astar_ms=round(float(leg.astar_ms), 1),
+                cum_distance_km=round(float(leg.cum_raw_distance_km), 3),
+            )
+            for leg in plan.legs
+        ]
+
         return SingleRouteResponse(
             mode=mode_lit,
-            theta_per_hour=float(theta_per_hour),
+            theta_per_hour=float(plan.theta_per_hour),
             reachable=True,
             data_version=self.data_version,
             distance_km=round(float(st["smooth_distance_km"]), 2),
@@ -429,8 +446,11 @@ class RoutingService:
             astar_ms=round(float(plan.astar_ms), 1),
             expanded_nodes=int(plan.expanded_nodes),
             nodes_raw_smooth=[int(st["n_raw_points"]), int(st["n_smooth_points"])],
-            snap_start_m=round(float(s_snap_m), 1),
-            snap_goal_m=round(float(g_snap_m), 1),
+            snap_start_m=round(float(plan.snap_start_m), 1),
+            snap_goal_m=round(float(plan.snap_goal_m), 1),
+            snapped_waypoints=snapped_waypoints,
+            snap_distances_m=snap_distances,
+            legs=legs_summary,
             flags=flags,
             geojson=GeoJsonFeatureCollection(
                 features=[
@@ -444,40 +464,102 @@ class RoutingService:
             profile=profile,
         )
 
-    def compute_route(self, req: RouteRequest) -> RouteResponse:
-        """Handle a POST /route request (modes: both / ml / esa / tobler).
+    def compute_single_route_rc(
+        self,
+        mode: str | RoutingMode,
+        sr: int,
+        sc: int,
+        gr: int,
+        gc: int,
+        s_snap_m: float,
+        g_snap_m: float,
+        theta_per_hour: float = 0.0,
+    ) -> SingleRouteResponse | UnreachableRouteResponse:
+        """Compute a single route between pre-snapped pixels and build GeoJSON, profile, and flags.
 
-        [RU] Обработать запрос POST /route (режимы both / ml / esa / tobler).
+        [RU] Построить одиночный маршрут между уже привязанными пикселями и собрать GeoJSON/профиль/флаги.
         """
-        sr0, sc0 = self.latlon_to_rc(req.start[0], req.start[1])
-        gr0, gc0 = self.latlon_to_rc(req.goal[0], req.goal[1])
-        if not self.engine.mapper.in_bounds(sr0, sc0):
-            raise OutOfGridError("Point A is outside the Chornohora working grid.")
-        if not self.engine.mapper.in_bounds(gr0, gc0):
-            raise OutOfGridError("Point B is outside the Chornohora working grid.")
+        routing_mode = parse_routing_mode(mode)
+        plan = self.engine.plan_rc(
+            (sr, sc),
+            (gr, gc),
+            mode=routing_mode,
+            theta_per_hour=theta_per_hour,
+            already_snapped=True,
+            snap_distances_m=(s_snap_m, g_snap_m),
+        )
+        return self._plan_to_response(plan)
 
-        s_sn = self.engine.snap_point(sr0, sc0, max_radius=self.settings.snap_max_radius)
-        g_sn = self.engine.snap_point(gr0, gc0, max_radius=self.settings.snap_max_radius)
-        if s_sn is None or g_sn is None:
-            return UnreachableRouteResponse(
-                mode=req.mode,
-                reachable=False,
-                reason=(
+    def compute_waypoints_route_rc(
+        self,
+        mode: str | RoutingMode,
+        points_rc: Sequence[tuple[int, int]],
+        snap_distances_m: Sequence[float],
+        theta_per_hour: float = 0.0,
+    ) -> SingleRouteResponse | UnreachableRouteResponse:
+        """Compute a continuous multi-waypoint route across pre-snapped grid cells.
+
+        [RU] Построить непрерывный многоточечный маршрут между уже привязанными ячейками сетки.
+        """
+        routing_mode = parse_routing_mode(mode)
+        plan = self.engine.plan_waypoints_rc(
+            points_rc,
+            mode=routing_mode,
+            theta_per_hour=theta_per_hour,
+            already_snapped=True,
+            snap_distances_m=snap_distances_m,
+        )
+        return self._plan_to_response(plan)
+
+    def compute_route(self, req: RouteRequest) -> RouteResponse:
+        """Handle a POST /route request (2..15 waypoints; modes: both / ml / esa / tobler).
+
+        [RU] Обработать запрос POST /route (2..15 точек; режимы both / ml / esa / tobler).
+        """
+        pts = req.resolved_waypoints
+        n_pts = len(pts)
+
+        raw_rc: list[tuple[int, int]] = []
+        for idx, (lat, lon) in enumerate(pts):
+            r0, c0 = self.latlon_to_rc(lat, lon)
+            if not self.engine.mapper.in_bounds(r0, c0):
+                if n_pts == 2:
+                    label = "Point A" if idx == 0 else "Point B"
+                    raise OutOfGridError(f"{label} is outside the Chornohora working grid.")
+                raise OutOfGridError(f"Point {idx + 1} is outside the Chornohora working grid.")
+            raw_rc.append((r0, c0))
+
+        snapped_rc: list[tuple[int, int]] = []
+        raw_snap_dists: list[float] = []
+        for idx, (r0, c0) in enumerate(raw_rc):
+            sn = self.engine.snap_point(r0, c0, max_radius=self.settings.snap_max_radius)
+            if sn is None:
+                reason = (
                     "Point A or B is too far from passable terrain "
                     "(near cliffs, lakes, or slopes > 35°)."
-                ),
-                data_version=self.data_version,
-            )
+                    if n_pts == 2
+                    else f"Point {idx + 1} is too far from passable terrain "
+                    "(near cliffs, lakes, or slopes > 35°)."
+                )
+                return UnreachableRouteResponse(
+                    mode=req.mode,
+                    reachable=False,
+                    reason=reason,
+                    data_version=self.data_version,
+                    failed_point_index=idx,
+                )
+            snapped_rc.append((sn[0], sn[1]))
+            raw_snap_dists.append(float(sn[2]))
 
-        sr, sc, s_snap_m = s_sn
-        gr, gc, g_snap_m = g_sn
-        snapped_start = self.rc_to_latlon(sr, sc)
-        snapped_goal = self.rc_to_latlon(gr, gc)
+        snap_dists = [round(d, 1) for d in raw_snap_dists]
+        snapped_latlon = [self.rc_to_latlon(r, c) for r, c in snapped_rc]
+        snapped_start = snapped_latlon[0]
+        snapped_goal = snapped_latlon[-1]
 
         if req.mode == "both":
-            esa_res = self.compute_single_route_rc(RoutingMode.ESA, sr, sc, gr, gc, s_snap_m, g_snap_m, 0.0)
-            ml_res = self.compute_single_route_rc(
-                RoutingMode.ML, sr, sc, gr, gc, s_snap_m, g_snap_m, req.theta_per_hour
+            esa_res = self.compute_waypoints_route_rc(RoutingMode.ESA, snapped_rc, raw_snap_dists, 0.0)
+            ml_res = self.compute_waypoints_route_rc(
+                RoutingMode.ML, snapped_rc, raw_snap_dists, req.theta_per_hour
             )
             comparison: dict[str, float] = {}
             if isinstance(esa_res, SingleRouteResponse) and isinstance(ml_res, SingleRouteResponse):
@@ -492,22 +574,41 @@ class RoutingService:
                 data_version=self.data_version,
                 snapped_start=snapped_start,
                 snapped_goal=snapped_goal,
+                snapped_waypoints=snapped_latlon,
+                snap_distances_m=snap_dists,
                 esa=esa_res,
                 ml=ml_res,
                 comparison=comparison,
             )
 
-        single = self.compute_single_route_rc(req.mode, sr, sc, gr, gc, s_snap_m, g_snap_m, req.theta_per_hour)
-        return single.model_copy(update={"snapped_start": snapped_start, "snapped_goal": snapped_goal})
+        single = self.compute_waypoints_route_rc(req.mode, snapped_rc, raw_snap_dists, req.theta_per_hour)
+        return single.model_copy(
+            update={
+                "snapped_start": snapped_start,
+                "snapped_goal": snapped_goal,
+                "snapped_waypoints": snapped_latlon,
+                "snap_distances_m": snap_dists,
+            }
+        )
 
 
 def build_gpx_export(req: GpxRequest) -> tuple[str, str]:
-    """Build GPX XML and a sanitized filename from the submitted coordinate sequence.
+    """Build GPX XML and a sanitized filename from coordinates and optional waypoints.
 
-    [RU] Собрать GPX XML и безопасное имя файла из переданной последовательности координат.
+    [RU] Собрать GPX XML и безопасное имя файла из координат и опциональных точек.
     """
     gpx = gpxpy.gpx.GPX()
     gpx.name = req.name
+    if req.waypoints:
+        for wp in req.waypoints:
+            gpx.waypoints.append(
+                gpxpy.gpx.GPXWaypoint(
+                    latitude=wp.lat,
+                    longitude=wp.lon,
+                    elevation=wp.ele,
+                    name=wp.name,
+                )
+            )
     trk = gpxpy.gpx.GPXTrack(name=req.name)
     gpx.tracks.append(trk)
     seg = gpxpy.gpx.GPXTrackSegment()
